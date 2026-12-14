@@ -132,9 +132,11 @@ PutInOp parse_put_in_op(const json& j, const DefMap& defs, const VarMap& vars,
         PutInOp low_op  = parse_put_in_op(j.at("low"),  defs, vars, reg);
         PutInOp high_op = parse_put_in_op(j.at("high"), defs, vars, reg);
         return [low_op, high_op](BDD node, BDD received) -> BDD {
-            return bdd_makenode(LEVEL(node),
-                                low_op (node, received),
-                                high_op(node, received));
+            PUSHREF(low_op (node, received));
+            PUSHREF(high_op(node, received));
+            BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+            POPREF(2);
+            return res;
         };
     }
 
@@ -209,18 +211,24 @@ NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
                 // both children are BinaryNodeOps
                 BinaryNodeOp high_bin = parse_binary_op(high_j, defs, vars, reg);
                 return [low_bin, high_bin](BDD node) -> BDD {
-                    auto [new_LL, new_LR] = low_bin (LOW(node), HIGH(node));
-                    auto [new_HL, new_HR] = high_bin(LOW(node), HIGH(node));
                     // each BinaryNodeOp returns a pair; the "left" result is
-                    // the single computed value -- take first of each pair
-                    return bdd_makenode(LEVEL(node), new_LL, new_HL);
+                    // the single computed value -- take first of each pair.
+                    // Keep it referenced: the second call may run a GC.
+                    PUSHREF(low_bin (LOW(node), HIGH(node)).first);
+                    PUSHREF(high_bin(LOW(node), HIGH(node)).first);
+                    BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+                    POPREF(2);
+                    return res;
                 };
             } else {
                 // low is BinaryNodeOp, high is NodeOp
                 NodeOp high_op = parse_node_op(high_j, defs, vars, reg);
                 return [low_bin, high_op](BDD node) -> BDD {
-                    auto [new_L, _] = low_bin(LOW(node), HIGH(node));
-                    return bdd_makenode(LEVEL(node), new_L, high_op(node));
+                    PUSHREF(low_bin(LOW(node), HIGH(node)).first);
+                    PUSHREF(high_op(node));
+                    BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+                    POPREF(2);
+                    return res;
                 };
             }
         } else {
@@ -229,14 +237,21 @@ NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
                 // low is NodeOp, high is BinaryNodeOp
                 BinaryNodeOp high_bin = parse_binary_op(high_j, defs, vars, reg);
                 return [low_op, high_bin](BDD node) -> BDD {
-                    auto [new_H, _] = high_bin(LOW(node), HIGH(node));
-                    return bdd_makenode(LEVEL(node), low_op(node), new_H);
+                    PUSHREF(low_op(node));
+                    PUSHREF(high_bin(LOW(node), HIGH(node)).first);
+                    BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+                    POPREF(2);
+                    return res;
                 };
             } else {
                 // both children are NodeOps -- original behaviour
                 NodeOp high_op = parse_node_op(high_j, defs, vars, reg);
                 return [low_op, high_op](BDD node) -> BDD {
-                    return bdd_makenode(LEVEL(node), low_op(node), high_op(node));
+                    PUSHREF(low_op(node));
+                    PUSHREF(high_op(node));
+                    BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+                    POPREF(2);
+                    return res;
                 };
             }
         }
