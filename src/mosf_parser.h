@@ -55,7 +55,7 @@ enum class EventKind {
 
 struct Event {
     EventKind   kind;
-    NodeOp      op;           ///< OP only; default-constructed (null) for group events
+    Op          op;           ///< OP only; default-constructed (null) for group events
 
     std::string group_name;   ///< GROUP_BEGIN / GROUP_END
     std::size_t rep_total;    ///< GROUP_BEGIN: symbolic repeat count
@@ -91,11 +91,18 @@ int resolve_target(const json& j, const VarMap& vars) {
     throw std::runtime_error("Target must have \"level\" or \"var\"");
 }
 
+/* Id of an extension op: its canonical JSON. A factory sees only the JSON
+ * object, so equal JSON must mean an op that computes the same function;
+ * a factory must therefore be pure (no hidden state that changes results). */
+inline int extension_op_id(const char* tag, const json& j) {
+    return mtbdd_opid_intern_str(std::string("mosf:") + tag + ":" + j.dump());
+}
+
 /* ---- forward declarations ------------------------------------------------ */
 
-NodeOp       parse_node_op   (const json& j, const DefMap& defs, const VarMap& vars,
+Op           parse_node_op   (const json& j, const DefMap& defs, const VarMap& vars,
                                const ExtensionRegistry& reg);
-BinaryNodeOp parse_binary_op (const json& j, const DefMap& defs, const VarMap& vars,
+BinOp        parse_binary_op (const json& j, const DefMap& defs, const VarMap& vars,
                                const ExtensionRegistry& reg);
 SwapParam    parse_swap_param(const json& j, const DefMap& defs, const VarMap& vars,
                                const ExtensionRegistry& reg);
@@ -108,46 +115,49 @@ SwapParam    parse_swap_param(const json& j, const DefMap& defs, const VarMap& v
  * Note: Has nothing to do with the president of Russia as of 2026.
  */
 
-using PutInOp = std::function<BDD(BDD, BDD)>;
-
 PutInOp parse_put_in_op(const json& j, const DefMap& defs, const VarMap& vars,
                         const ExtensionRegistry& reg) {
     const std::string type = j.at("type").get<std::string>();
 
     if (type == "received") {
-        return [](BDD /*node*/, BDD received) -> BDD {
-            return received;
-        };
+        return PutInOp(mtbdd_opid_intern(MTBDD_OPK_PUTIN_RECEIVED, {}, {}),
+                       [](BDD /*node*/, BDD received) -> BDD {
+                           return received;
+                       });
     }
 
     if (type == "get_side") {
-        NodeOp get = mtbdd_get_side(j.at("side").get<std::string>() == "L"
-                                    ? Side::L : Side::R);
-        return [get](BDD node, BDD /*received*/) -> BDD {
-            return get(node);
-        };
+        Op get = mtbdd_get_side(j.at("side").get<std::string>() == "L"
+                                ? Side::L : Side::R);
+        return PutInOp(mtbdd_opid_intern(MTBDD_OPK_PUTIN_NODE, {}, {get.id}),
+                       [get](BDD node, BDD /*received*/) -> BDD {
+                           return get(node);
+                       });
     }
 
     if (type == "makenode") {
         PutInOp low_op  = parse_put_in_op(j.at("low"),  defs, vars, reg);
         PutInOp high_op = parse_put_in_op(j.at("high"), defs, vars, reg);
-        return [low_op, high_op](BDD node, BDD received) -> BDD {
-            PUSHREF(low_op (node, received));
-            PUSHREF(high_op(node, received));
-            BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
-            POPREF(2);
-            return res;
-        };
+        return PutInOp(mtbdd_opid_intern(MTBDD_OPK_PUTIN_MAKENODE, {},
+                                         {low_op.id, high_op.id}),
+                       [low_op, high_op](BDD node, BDD received) -> BDD {
+                           PUSHREF(low_op (node, received));
+                           PUSHREF(high_op(node, received));
+                           BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+                           POPREF(2);
+                           return res;
+                       });
     }
 
     // extension NodeOps may appear inside put_in, wrapping to absorb "received"
     {
         auto it = reg.node_ops.find(type);
         if (it != reg.node_ops.end()) {
-            NodeOp inner = it->second(j);
-            return [inner](BDD node, BDD /*received*/) -> BDD {
-                return inner(node);
-            };
+            Op inner(extension_op_id("node", j), it->second(j));
+            return PutInOp(mtbdd_opid_intern(MTBDD_OPK_PUTIN_NODE, {}, {inner.id}),
+                           [inner](BDD node, BDD /*received*/) -> BDD {
+                               return inner(node);
+                           });
         }
     }
 
@@ -179,8 +189,8 @@ bool is_binary(const json& j, const ExtensionRegistry& reg) {
 
 /* ---- NodeOp parser ------------------------------------------------------- */
 
-NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
-                     const ExtensionRegistry& reg) {
+Op parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
+                 const ExtensionRegistry& reg) {
     const std::string type = j.at("type").get<std::string>();
 
     // "group" is a sequencing construct, it cannot appear as an Op argument.
@@ -205,12 +215,15 @@ NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
         const json& low_j  = j.at("low");
         const json& high_j = j.at("high");
 
+        // the first param tells the four child-kind variants apart
         if (is_binary(low_j, reg)) {
-            BinaryNodeOp low_bin = parse_binary_op(low_j, defs, vars, reg);
+            BinOp low_bin = parse_binary_op(low_j, defs, vars, reg);
             if (is_binary(high_j, reg)) {
                 // both children are BinaryNodeOps
-                BinaryNodeOp high_bin = parse_binary_op(high_j, defs, vars, reg);
-                return [low_bin, high_bin](BDD node) -> BDD {
+                BinOp high_bin = parse_binary_op(high_j, defs, vars, reg);
+                return Op(mtbdd_opid_intern(MTBDD_OPK_MAKENODE, {3},
+                                            {low_bin.id, high_bin.id}),
+                          [low_bin, high_bin](BDD node) -> BDD {
                     // each BinaryNodeOp returns a pair; the "left" result is
                     // the single computed value -- take first of each pair.
                     // Keep it referenced: the second call may run a GC.
@@ -219,40 +232,46 @@ NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
                     BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
                     POPREF(2);
                     return res;
-                };
+                });
             } else {
                 // low is BinaryNodeOp, high is NodeOp
-                NodeOp high_op = parse_node_op(high_j, defs, vars, reg);
-                return [low_bin, high_op](BDD node) -> BDD {
+                Op high_op = parse_node_op(high_j, defs, vars, reg);
+                return Op(mtbdd_opid_intern(MTBDD_OPK_MAKENODE, {1},
+                                            {low_bin.id, high_op.id}),
+                          [low_bin, high_op](BDD node) -> BDD {
                     PUSHREF(low_bin(LOW(node), HIGH(node)).first);
                     PUSHREF(high_op(node));
                     BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
                     POPREF(2);
                     return res;
-                };
+                });
             }
         } else {
-            NodeOp low_op = parse_node_op(low_j, defs, vars, reg);
+            Op low_op = parse_node_op(low_j, defs, vars, reg);
             if (is_binary(high_j, reg)) {
                 // low is NodeOp, high is BinaryNodeOp
-                BinaryNodeOp high_bin = parse_binary_op(high_j, defs, vars, reg);
-                return [low_op, high_bin](BDD node) -> BDD {
+                BinOp high_bin = parse_binary_op(high_j, defs, vars, reg);
+                return Op(mtbdd_opid_intern(MTBDD_OPK_MAKENODE, {2},
+                                            {low_op.id, high_bin.id}),
+                          [low_op, high_bin](BDD node) -> BDD {
                     PUSHREF(low_op(node));
                     PUSHREF(high_bin(LOW(node), HIGH(node)).first);
                     BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
                     POPREF(2);
                     return res;
-                };
+                });
             } else {
                 // both children are NodeOps -- original behaviour
-                NodeOp high_op = parse_node_op(high_j, defs, vars, reg);
-                return [low_op, high_op](BDD node) -> BDD {
+                Op high_op = parse_node_op(high_j, defs, vars, reg);
+                return Op(mtbdd_opid_intern(MTBDD_OPK_MAKENODE, {0},
+                                            {low_op.id, high_op.id}),
+                          [low_op, high_op](BDD node) -> BDD {
                     PUSHREF(low_op(node));
                     PUSHREF(high_op(node));
                     BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
                     POPREF(2);
                     return res;
-                };
+                });
             }
         }
     }
@@ -273,14 +292,15 @@ NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
         const json& action_j = j.at("action");
 
         if (is_binary(action_j, reg)) {
-            BinaryNodeOp bin = parse_binary_op(action_j, defs, vars, reg);
-            NodeOp wrapped = [bin](BDD node) -> BDD {
+            BinOp bin = parse_binary_op(action_j, defs, vars, reg);
+            Op wrapped(mtbdd_opid_intern(MTBDD_OPK_WRAP_BINARY, {}, {bin.id}),
+                       [bin](BDD node) -> BDD {
                 auto [new_L, new_R] = bin(LOW(node), HIGH(node));
                 return bdd_makenode(LEVEL(node), new_L, new_R);
-            };
+            });
             return mtbdd_with_traverse_to(target, wrapped, pref, action_on);
         } else {
-            NodeOp action = parse_node_op(action_j, defs, vars, reg);
+            Op action = parse_node_op(action_j, defs, vars, reg);
             return mtbdd_with_traverse_to(target, action, pref, action_on);
         }
     }
@@ -289,7 +309,7 @@ NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
     {
         auto it = reg.node_ops.find(type);
         if (it != reg.node_ops.end())
-            return it->second(j);
+            return Op(extension_op_id("node", j), it->second(j));
     }
 
     throw std::runtime_error("Unknown NodeOp type: " + type);
@@ -297,8 +317,8 @@ NodeOp parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
 
 /* ---- BinaryNodeOp parser ------------------------------------------------- */
 
-BinaryNodeOp parse_binary_op(const json& j, const DefMap& defs, const VarMap& vars,
-                              const ExtensionRegistry& reg) {
+BinOp parse_binary_op(const json& j, const DefMap& defs, const VarMap& vars,
+                      const ExtensionRegistry& reg) {
     const std::string type = j.at("type").get<std::string>();
 
     if (type == "swap") {
@@ -318,7 +338,7 @@ BinaryNodeOp parse_binary_op(const json& j, const DefMap& defs, const VarMap& va
         Branch action_on_R = j.contains("action_on_R")
                              ? parse_branch(j["action_on_R"].get<std::string>()) : Branch::ITSELF;
 
-        BinaryNodeOp action = parse_binary_op(j.at("action"), defs, vars, reg);
+        BinOp action = parse_binary_op(j.at("action"), defs, vars, reg);
         return mtbdd_with_lockstep_to(target, action,
                                       pref_L, action_on_L,
                                       pref_R, action_on_R);
@@ -328,7 +348,7 @@ BinaryNodeOp parse_binary_op(const json& j, const DefMap& defs, const VarMap& va
     {
         auto it = reg.binary_ops.find(type);
         if (it != reg.binary_ops.end())
-            return it->second(j);
+            return BinOp(extension_op_id("binary", j), it->second(j));
     }
 
     throw std::runtime_error("Unknown BinaryNodeOp type: " + type);
@@ -358,9 +378,9 @@ DefMap parse_defs(const json& j, const VarMap& vars, const ExtensionRegistry& re
  * the current entry has been dispensed within its repeat window. It is
  * never read or written by next().
  *
- * cached_op holds the parsed NodeOp for the current entry across repeated
+ * cached_op holds the parsed op for the current entry across repeated
  * next_unrolled() calls so the same JSON is not re-parsed on every repeat.
- * Reset to nullptr when cursor advances.
+ * Cleared when the cursor advances.
  */
 
 struct Frame {
@@ -370,7 +390,7 @@ struct Frame {
     std::size_t cursor     = 0;
     std::size_t rep_cur    = 0;       ///< next_unrolled() only
     bool        began      = false;
-    NodeOp      cached_op  = nullptr; ///< next_unrolled() only
+    Op          cached_op;            ///< next_unrolled() only
 
     bool body_done() const { return cursor >= ops->size(); }
 };
@@ -461,7 +481,7 @@ struct MOSFFile {
 
             // plain op -- symbolic repeat surfaced in op_repeat
             std::size_t op_repeat = entry.value("repeat", std::size_t(1));
-            NodeOp op = detail::parse_node_op(entry, defs, vars, reg);
+            Op op = detail::parse_node_op(entry, defs, vars, reg);
             f.cursor++;
 
             return Event{ EventKind::OP, op, /*group_name=*/"",
@@ -518,12 +538,12 @@ struct MOSFFile {
             if (!f.cached_op)
                 f.cached_op = detail::parse_node_op(entry, defs, vars, reg);
 
-            NodeOp op = f.cached_op;
+            Op op = f.cached_op;
 
             f.rep_cur++;
             if (f.rep_cur >= total) {
                 f.rep_cur   = 0;
-                f.cached_op = nullptr;
+                f.cached_op = Op();
                 f.cursor++;
             }
 

@@ -4,46 +4,190 @@
  *
  * Implementation of MTBDD traversal, lockstep, and swap operations.
  *
- * Note: per-combinator op-result caches were removed. Nesting traverse/lockstep
- * NodeOps caused use-after-free when an outer frame kept a lookup `entry` into
- * an inner cache table after BddCache_done (valgrind). Leaking those tables
- * avoided the UAF but OOMed large circuits. Structural gates are correct
- * without the op cache; BuDDy's global apply caches remain.
+ * Results of traverse_to and lockstep_to are memoized in one persistent
+ * global cache, mtbdd_cache_mosf, keyed on the operand node(s), the parent
+ * level(s) where they affect virtual nodes, and the op id (see "Operation
+ * identity" in mtbddop.h). The table lives from bdd_init to bdd_done, so a
+ * nested combinator can never free a table under an outer frame; entries are
+ * invalidated by the generation bump on garbage collection and resize.
+ *
+ * Rule: never keep a BddCacheData pointer across a recursive call or an
+ * action call. bdd_makenode may run a GC or resize the table, so look the
+ * entry up again before storing.
  */
 
 #include "mtbddop.h"
 
 #include <assert.h>
+#include <limits.h>
+#include <algorithm>
+#include <string>
+#include <unordered_map>
+#include <vector>
 #include "prime.h"
-#include "mtbdd_cache_registry.h"
 #include "cache.h"
 
-extern "C" void mtbdd_owned_cache_flush(void)
-{
-    /* no deferred combinator caches */
+/* -------------------------------------------------------------------------
+ * Operation identity
+ * ---------------------------------------------------------------------- */
+
+namespace {
+
+struct KeyHash {
+    std::size_t operator()(const std::vector<int>& v) const noexcept {
+        std::size_t h = v.size();
+        for (int x : v)
+            h ^= (std::size_t)(unsigned)x + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+std::unordered_map<std::vector<int>, int, KeyHash>& struct_ids() {
+    static std::unordered_map<std::vector<int>, int, KeyHash> m;
+    return m;
+}
+
+std::unordered_map<std::string, int>& string_ids() {
+    static std::unordered_map<std::string, int> m;
+    return m;
+}
+
+/* Interned ids are positive and never reused, so a stale cache entry can
+   never match a different op. Per-call ids are negative. */
+int next_interned_id = 1;
+int next_call_id     = -1;
+int active_call_ids  = 0;
+
+int new_interned_id() {
+    assert(next_interned_id < INT_MAX && "op id space exhausted");
+    return next_interned_id++;
+}
+
+/* Cache id of one combinator call. An identified op uses its structural id,
+   so its results persist across calls. An unidentified op gets a fresh
+   negative id per call: memoized within the call only, as nothing is known
+   about its children. When the negative range runs out, it restarts once
+   no such call is active (and resets the cache); until then those calls
+   run uncached, which is slower but still correct. */
+struct CallId {
+    int  id    = MTBDD_OPID_NONE;
+    bool owned = false;
+
+    explicit CallId(int structural_id) {
+        if (structural_id != MTBDD_OPID_NONE) {
+            id = structural_id;
+            return;
+        }
+        if (next_call_id == INT_MIN) {
+            if (active_call_ids != 0)
+                return;
+            next_call_id = -1;
+            BddCache_reset(&mtbdd_cache_mosf);
+        }
+        id    = next_call_id--;
+        owned = true;
+        ++active_call_ids;
+    }
+    ~CallId() {
+        if (owned)
+            --active_call_ids;
+    }
+    CallId(const CallId&)            = delete;
+    CallId& operator=(const CallId&) = delete;
+};
+
+/* Parent-level slot of a cache key. The result depends on the parent level
+   only when the node is virtualized with a one-sided descent (L or R): then
+   the virtual node sits at parent_level + 1, capped at the target. Every
+   parent level >= target gives the same result, so they share one key. */
+const int PLV_ANY = -2; /* real parent levels are >= -1 */
+
+inline int key_parent_level(BDD node, int parent_level,
+                            int target_level, Branch pref) {
+    bool virt = ISCONST(node) || (int)LEVEL(node) > target_level;
+    if (!virt || !(pref == Branch::L || pref == Branch::R))
+        return PLV_ANY;
+    return std::min(parent_level, target_level);
+}
+
+} // namespace
+
+int mtbdd_opid_intern(int kind,
+                      std::initializer_list<int> params,
+                      std::initializer_list<int> children) {
+    std::vector<int> key;
+    key.reserve(2 + params.size() + children.size());
+    key.push_back(kind);
+    key.push_back((int)params.size());
+    key.insert(key.end(), params.begin(), params.end());
+    for (int c : children) {
+        if (c == MTBDD_OPID_NONE)
+            return MTBDD_OPID_NONE;
+        key.push_back(c);
+    }
+    auto& m  = struct_ids();
+    auto  it = m.find(key);
+    if (it != m.end())
+        return it->second;
+    int id = new_interned_id();
+    m.emplace(std::move(key), id);
+    return id;
+}
+
+int mtbdd_opid_intern_str(const std::string& key) {
+    auto& m  = string_ids();
+    auto  it = m.find(key);
+    if (it != m.end())
+        return it->second;
+    int id = new_interned_id();
+    m.emplace(key, id);
+    return id;
 }
 
 /* -------------------------------------------------------------------------
  * Primitives
  * ---------------------------------------------------------------------- */
 
-NodeOp mtbdd_get_side(Side s) {
-    return [=](BDD node) -> BDD {
-        return s == Side::L ? LOW(node) : HIGH(node);
-    };
+Op mtbdd_get_side(Side s) {
+    return Op(mtbdd_opid_intern(MTBDD_OPK_GET_SIDE, {(int)s}, {}),
+              [=](BDD node) -> BDD {
+                  return s == Side::L ? LOW(node) : HIGH(node);
+              });
 }
 
 /* -------------------------------------------------------------------------
  * Single-tree traversal
  * ---------------------------------------------------------------------- */
 
-NodeOp mtbdd_with_traverse_to(int target_level,
-                              NodeOp action,
-                              Branch pref,
-                              Branch action_on) {
+Op mtbdd_with_traverse_to(int target_level,
+                          Op action,
+                          Branch pref,
+                          Branch action_on) {
 
-    return [=](BDD root) -> BDD {
+    const int sid = mtbdd_opid_intern(MTBDD_OPK_TRAVERSE,
+                                      {target_level, (int)pref, (int)action_on},
+                                      {action.id});
+
+    NodeOp fn = [=](BDD root) -> BDD {
+        CallId call(sid);
+        const int cid = call.id;
+
         auto traverse = [&](auto& self, BDD node, int parent_level) -> BDD {
+          const int kplv = key_parent_level(node, parent_level,
+                                            target_level, pref);
+
+          if (cid != MTBDD_OPID_NONE) {
+              BddCacheData* entry = BddCache_lookup(&mtbdd_cache_mosf,
+                                                    HASH3(node, kplv, cid));
+              if (BddCache_is_valid(&mtbdd_cache_mosf, entry)
+                  && entry->a == (int)node
+                  && entry->b == kplv
+                  && entry->c == cid
+                  && entry->d == -1)
+                  return (BDD)entry->r.res;
+          }
+
+          BDD result = [&]() -> BDD {
             BDD working_node = node;
 
             if ((int)LEVEL(node) > target_level || ISCONST(node)) {
@@ -132,6 +276,16 @@ NodeOp mtbdd_with_traverse_to(int target_level,
             }
             POPREF(1);
             return res;
+          }();
+
+          if (cid != MTBDD_OPID_NONE) {
+              /* look up again: the table may have been reset or resized */
+              BddCacheData* entry = BddCache_lookup(&mtbdd_cache_mosf,
+                                                    HASH3(node, kplv, cid));
+              BddCache_store(entry, &mtbdd_cache_mosf, (int)node, kplv, cid,
+                             (int)result);
+          }
+          return result;
         };
 
         int root_level = (ISTERMINAL(root) || ISCONST(root))
@@ -139,20 +293,33 @@ NodeOp mtbdd_with_traverse_to(int target_level,
                          : (int)LEVEL(root);
         return traverse(traverse, root, root_level - 1);
     };
+    return Op(sid, fn);
 }
 
 /* -------------------------------------------------------------------------
  * Lockstep over two trees
  * ---------------------------------------------------------------------- */
 
-BinaryNodeOp mtbdd_with_lockstep_to(int target_level,
-                                    BinaryNodeOp action,
-                                    Branch pref_L,
-                                    Branch action_on_L,
-                                    Branch pref_R,
-                                    Branch action_on_R) {
+BinOp mtbdd_with_lockstep_to(int target_level,
+                             BinOp action,
+                             Branch pref_L,
+                             Branch action_on_L,
+                             Branch pref_R,
+                             Branch action_on_R) {
+    const int sid = mtbdd_opid_intern(MTBDD_OPK_LOCKSTEP,
+                                      {target_level,
+                                       (int)pref_L, (int)action_on_L,
+                                       (int)pref_R, (int)action_on_R},
+                                      {action.id});
+
     std::function<BDDPair(BDD, BDD)> fn =
         [=](BDD L_root, BDD R_root) -> BDDPair {
+
+        CallId call(sid);
+        const int cid = call.id;
+        /* Both parent-level slots lie in [PLV_ANY, target_level]; pack them
+           into the d field. Keys that do not fit an int are not cached. */
+        const long long plv_base = (long long)target_level - PLV_ANY + 1;
 
         auto virt_node = [&](BDD node, int parent_lv, Branch pref) -> BDD {
             if (!ISCONST(node) && (int)LEVEL(node) <= target_level)
@@ -172,6 +339,24 @@ BinaryNodeOp mtbdd_with_lockstep_to(int target_level,
                             BDD L, BDD R,
                             int parent_lv_L,
                             int parent_lv_R) -> BDDPair {
+          const long long packed =
+              (long long)(key_parent_level(L, parent_lv_L, target_level, pref_L) - PLV_ANY) * plv_base
+              + (key_parent_level(R, parent_lv_R, target_level, pref_R) - PLV_ANY);
+          const bool cached = cid != MTBDD_OPID_NONE && packed <= INT_MAX;
+          const int  kplv   = (int)packed;
+
+          if (cached) {
+              BddCacheData* entry = BddCache_lookup(&mtbdd_cache_mosf,
+                                                    HASH4(L, R, cid, kplv));
+              if (BddCache_is_valid(&mtbdd_cache_mosf, entry)
+                  && entry->a == (int)L
+                  && entry->b == (int)R
+                  && entry->c == cid
+                  && entry->d == kplv)
+                  return BDDPair((BDD)entry->r.res, (BDD)entry->r2);
+          }
+
+          BDDPair result = [&]() -> BDDPair {
             // --- Virtualize ---
             BDD wL = (ISCONST(L) || (int)LEVEL(L) > target_level)
                      ? virt_node(L, parent_lv_L, pref_L)
@@ -316,6 +501,17 @@ BinaryNodeOp mtbdd_with_lockstep_to(int target_level,
 
             POPREF(2);
             return res;
+          }();
+
+          if (cached) {
+              /* look up again: the table may have been reset or resized */
+              BddCacheData* entry = BddCache_lookup(&mtbdd_cache_mosf,
+                                                    HASH4(L, R, cid, kplv));
+              BddCache_store_pair(entry, &mtbdd_cache_mosf, (int)L, (int)R,
+                                  cid, kplv,
+                                  (int)result.first, (int)result.second);
+          }
+          return result;
         };
 
         auto root_level = [](BDD n) -> int {
@@ -328,15 +524,18 @@ BinaryNodeOp mtbdd_with_lockstep_to(int target_level,
                         root_level(R_root) - 1);
     };
 
-    return fn;
+    return BinOp(sid, fn);
 }
 
 /* -------------------------------------------------------------------------
  * Swap combinators
  * ---------------------------------------------------------------------- */
 
-BinaryNodeOp mtbdd_make_swap(SwapParam paramL, SwapParam paramR) {
-    return [=](BDD L, BDD R) -> BDDPair {
+BinOp mtbdd_make_swap(SwapParam paramL, SwapParam paramR) {
+    const int sid = mtbdd_opid_intern(MTBDD_OPK_SWAP_PARAMS, {},
+                                      {paramL.put_up.id, paramL.put_in.id,
+                                       paramR.put_up.id, paramR.put_in.id});
+    return BinOp(sid, [=](BDD L, BDD R) -> BDDPair {
         BDD offer_L = paramL.put_up(L);
         BDD offer_R = paramR.put_up(R);
         PUSHREF(offer_L);
@@ -350,17 +549,18 @@ BinaryNodeOp mtbdd_make_swap(SwapParam paramL, SwapParam paramR) {
         POPREF(4);
 
         return BDDPair(new_L, new_R);
-    };
+    });
 }
 
-NodeOp mtbdd_make_swap() {
-    return [](BDD node) -> BDD {
-        PUSHREF(HIGH(node));
-        PUSHREF(LOW(node));
-        BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
-        POPREF(2);
-        return res;
-    };
+Op mtbdd_make_swap() {
+    return Op(mtbdd_opid_intern(MTBDD_OPK_SWAP_CHILDREN, {}, {}),
+              [](BDD node) -> BDD {
+                  PUSHREF(HIGH(node));
+                  PUSHREF(LOW(node));
+                  BDD res = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+                  POPREF(2);
+                  return res;
+              });
 }
 
 /* EOF mtbddop.cxx */
