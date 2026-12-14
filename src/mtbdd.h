@@ -118,6 +118,7 @@ BDD mtbdd_ite_rec(BDD f, BDD g, BDD h);
 extern BddCache mtbdd_cache_apply;
 extern BddCache mtbdd_cache_ite;
 extern BddCache mtbdd_cache_operation;
+extern BddCache mtbdd_cache_mosf;
 BDD mtbdd_set_decision(BDD f, BDD g, BDD h);
 void mtbdd_delete_terminal(BddNode *terminal);
 BDD mtbdd_cube2(int value, int width, BDD *variables, BDD leaf1, BDD leaf0);

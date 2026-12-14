@@ -57,7 +57,6 @@
 #include "cache.h"
 #include "mtbdd_cache_registry.h"
 
-void mtbdd_owned_cache_flush(void);
    /* Hash value modifiers to distinguish between entries in misccache */
 #define CACHEID_CONSTRAIN   0x0
 #define CACHEID_RESTRICT    0x1
@@ -130,6 +129,7 @@ static BddCache misccache;          /* Cache for other results */
 BddCache mtbdd_cache_apply;         /* Cache for MTBDD apply results */
 BddCache mtbdd_cache_ite;           /* Cache for MTBDD ite results */
 BddCache mtbdd_cache_operation;           /* Cache for MTBDD operation results */
+BddCache mtbdd_cache_mosf;          /* Cache for traverse/lockstep combinator results */
 static int cacheratio;
 static BDD satPolarity;
 static int firstReorder;            /* Used instead of local variable in order
@@ -202,6 +202,8 @@ int mtbdd_operator_init(int cachesize) {
       return bdd_error(BDD_MEMORY);
    if (BddCache_init(&mtbdd_cache_operation,cachesize) < 0)
       return bdd_error(BDD_MEMORY);
+   if (BddCache_init(&mtbdd_cache_mosf,cachesize) < 0)
+      return bdd_error(BDD_MEMORY);
 
    cacheratio = 0;
    return 0;
@@ -247,7 +249,7 @@ void mtbdd_operator_done(void)
    BddCache_done(&mtbdd_cache_apply);
    BddCache_done(&mtbdd_cache_ite);
    BddCache_done(&mtbdd_cache_operation);
-   mtbdd_owned_cache_flush();
+   BddCache_done(&mtbdd_cache_mosf);
 }
 void bdd_operator_done(void)
 {
@@ -278,6 +280,7 @@ void mtbdd_operator_reset(void)
    BddCache_reset(&mtbdd_cache_apply);
    BddCache_reset(&mtbdd_cache_ite);
    BddCache_reset(&mtbdd_cache_operation);
+   BddCache_reset(&mtbdd_cache_mosf);
    MtbddCache_registry_reset_all();
 }
 
@@ -321,6 +324,7 @@ static void mtbdd_operator_noderesize(void)
       BddCache_resize(&mtbdd_cache_apply, newcachesize);
       BddCache_resize(&mtbdd_cache_ite, newcachesize);
       BddCache_resize(&mtbdd_cache_operation, newcachesize);
+      BddCache_resize(&mtbdd_cache_mosf, newcachesize);
    }
 }
 
