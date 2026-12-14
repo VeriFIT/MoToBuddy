@@ -1143,6 +1143,220 @@ static void test_combinator_differential() {
 }
 
 /* ------------------------------------------------------------------------=
+ * Combinator memoization
+ *
+ * traverse_to and lockstep_to cache their results per (op id, node). With
+ * L or R descent a node below the target is expanded from parent_level + 1,
+ * so its result also depends on the parent level; the cache key carries it.
+ * ---------------------------------------------------------------------= */
+
+/* Paths a traverse_to with L (R) descent visits on a reduced diagram.
+ * The descent follows the LOW (HIGH) child of every node on the path. A
+ * node below the target is expanded one level at a time, from the parent
+ * level + 1 (or the target, if that is already below it), and the expanded
+ * levels are followed the same way. Levels skipped above a node at or above
+ * the target are not expanded, so those bits are free. */
+static bool path_visited_reduced(BDD root, int a, int target, Branch pref) {
+    const int want = pref == Branch::R;
+    BDD n = root;
+    int parent = ((ISCONST(n) || ISTERMINAL(n)) ? DV : (int)LEVEL(n)) - 1;
+    for (;;) {
+        bool below = ISCONST(n) || ISTERMINAL(n) || (int)LEVEL(n) > target;
+        int level = below ? (parent + 1 > target ? target : parent + 1) : (int)LEVEL(n);
+        if (level == target)
+            return true;
+        if (((a >> level) & 1) != want)
+            return false;
+        if (!below)
+            n = want ? HIGH(n) : LOW(n);
+        parent = level;
+    }
+}
+
+/* Expected result of traverse_to(target, action, pref, on) on the paths
+ * path_visited_reduced selects: with on == ITSELF and a swap action the
+ * target bit is flipped; with on == L (R) and an action returning leaf K the
+ * LOW (HIGH) child at the target becomes K. */
+static Table expected_traverse(BDD root, const Table &t, int target, Branch pref,
+                               Branch on, int K) {
+    Table e(DN);
+    for (int a = 0; a < DN; ++a) {
+        int tb = (a >> target) & 1;
+        if (!path_visited_reduced(root, a, target, pref))
+            e[a] = t[a];
+        else if (on == Branch::ITSELF)
+            e[a] = t[a ^ (1 << target)];
+        else
+            e[a] = (tb == (on == Branch::R)) ? K : t[a];
+    }
+    return e;
+}
+
+static void test_combinator_one_sided_reduced() {
+    printf("\n== combinators: one-sided descent on reduced diagrams ==\n");
+    Fixture f = setup_custom(DV);
+    bdd_gbc_hook(NULL);
+
+    const Branch prefs[] = {Branch::L, Branch::R};
+    const char *pref_names[] = {"L", "R"};
+    const Branch ons[] = {Branch::ITSELF, Branch::L, Branch::R};
+    int bad[2] = {0}, runs = 0;
+
+    /* An action with an op id, so traverse_to results persist in the cache
+     * across calls and across diagrams. Swapping a level a subdiagram does
+     * not depend on changes nothing, so the swap alone cannot tell parent
+     * levels apart; writing a leaf into one child can. */
+    const int K = 7;
+    BDD leafK = bdd_addref(make_int_leaf(f, K));
+    Op toK(mtbdd_opid_intern_str("mtbddtest:const7"), [leafK](BDD) -> BDD { return leafK; });
+
+    for (int it = 0; it < 60; ++it) {
+        Table t = random_table();
+        int target = mrand(DV);
+        ++runs;
+        for (int pi = 0; pi < 2; ++pi) {
+            BDD l = build_table(f, t);
+            for (Branch on : ons) {
+                Op op = mtbdd_with_traverse_to(target,
+                                               on == Branch::ITSELF ? mtbdd_make_swap() : toK,
+                                               prefs[pi], on);
+                BDD r = bdd_addref(op(l));
+                if (eval_all(r) != expected_traverse(l, t, target, prefs[pi], on, K))
+                    ++bad[pi];
+                bdd_delref(r);
+            }
+            bdd_delref(l);
+        }
+    }
+    for (int pi = 0; pi < 2; ++pi) {
+        char msg[128];
+        snprintf(msg, sizeof msg,
+                 "traverse_to with descent %s on reduced diagrams rewrites the visited paths (%d cases)",
+                 pref_names[pi], runs * 3);
+        EXPECT(bad[pi] == 0, msg);
+    }
+
+    /* The same node X (level 3, below target 2) reached from three parent
+     * levels: under a level-0 node (parent 0: expanded at levels 1 and 2,
+     * then parent 1: expanded at level 2) and as the root (parent 2).
+     * Writing K into one child gives a level-1 node in the first case and
+     * a level-2 node in the others, so the cache must keep them apart. */
+    for (int pi = 0; pi < 2; ++pi) {
+        Branch pref = prefs[pi];
+        BDD x = bdd_addref(bdd_makenode(3, make_int_leaf(f, 1), make_int_leaf(f, 2)));
+        PUSHREF(make_int_leaf(f, 3));
+        BDD b = bdd_addref(pref == Branch::L ? bdd_makenode(0, x, READREF(1))
+                                             : bdd_makenode(0, READREF(1), x));
+        POPREF(1);
+        Table tb = eval_all(b), tx = eval_all(x);
+
+        Op op = mtbdd_with_traverse_to(2, toK, pref, pref);
+        BDD rb = bdd_addref(op(b));
+        BDD rx = bdd_addref(op(x));
+        char msg[128];
+        snprintf(msg, sizeof msg,
+                 "traverse_to %s: a node shared under another parent level keeps its own result",
+                 pref_names[pi]);
+        EXPECT(eval_all(rb) == expected_traverse(b, tb, 2, pref, pref, K) &&
+                   eval_all(rx) == expected_traverse(x, tx, 2, pref, pref, K),
+               msg);
+        bdd_delref(rb);
+        bdd_delref(rx);
+        bdd_delref(b);
+        bdd_delref(x);
+    }
+    bdd_delref(leafK);
+    teardown();
+}
+
+static void test_opid_intern_str() {
+    printf("\n== op ids: string interning ==\n");
+    int a1 = mtbdd_opid_intern_str("test:op:{\"k\":1}");
+    int a2 = mtbdd_opid_intern_str("test:op:{\"k\":1}");
+    int b  = mtbdd_opid_intern_str("test:op:{\"k\":2}");
+    EXPECT(a1 == a2, "the same key interns to the same op id");
+    EXPECT(a1 != b, "different keys intern to different op ids");
+    EXPECT(a1 > 0 && b > 0, "interned op ids are positive");
+}
+
+/* MEDUSA#38: on the parity function over n variables (2n nodes, 2^n paths)
+ * an X on the last variable and a CX from the last variable to the first
+ * must touch each node a bounded number of times, not each path. Without
+ * memoization the actions below run 2^(n-1) times. */
+static void parity_rec(int last, BDD t0, BDD t1, BDD *even, BDD *odd) {
+    BDD e = t0, o = t1;
+    for (int k = last; k >= 0; --k) {
+        BDD ne = bdd_addref(bdd_makenode(k, e, o));
+        BDD no = bdd_addref(bdd_makenode(k, o, e));
+        e = ne;
+        o = no;
+    }
+    *even = e;
+    *odd = o;
+}
+
+static void test_combinator_parity_linear() {
+    printf("\n== combinators: work linear in nodes on the parity function ==\n");
+    const int n = 24;
+    Fixture f = setup_custom(n);
+    BDD t0 = bdd_addref(make_int_leaf(f, 0));
+    BDD t1 = bdd_addref(make_int_leaf(f, 1));
+    BDD even, odd, even_short, odd_short;
+    parity_rec(n - 1, t0, t1, &even, &odd);
+    parity_rec(n - 2, t0, t1, &even_short, &odd_short);
+
+    /* X on the last variable: the action runs once per distinct node at
+     * the target level. */
+    long x_calls = 0;
+    Op swap = mtbdd_make_swap();
+    NodeOp counted_swap = [&x_calls, swap](BDD node) -> BDD {
+        ++x_calls;
+        return swap(node);
+    };
+    BDD rx = bdd_addref(mtbdd_with_traverse_to(n - 1, counted_swap)(even));
+    EXPECT(rx == odd, "parity: X on the last variable flips the parity");
+    char msg[160];
+    snprintf(msg, sizeof msg, "parity n=%d: X runs its action at most twice (2^%d without memoization)",
+             n, n - 1);
+    EXPECT(x_calls <= 2, msg);
+
+    /* CX with control n-1 and target 0: traverse to level 0, then lockstep
+     * both children down to level n-1 and exchange their HIGH children. */
+    long cx_calls = 0;
+    SwapParam hs{[](BDD node) -> BDD { return HIGH(node); },
+                 [](BDD node, BDD rec) -> BDD {
+                     PUSHREF(LOW(node));
+                     PUSHREF(rec);
+                     BDD u = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+                     POPREF(2);
+                     return u;
+                 }};
+    BinOp hswap = mtbdd_make_swap(hs, hs);
+    BinaryNodeOp counted_hswap = [&cx_calls, hswap](BDD l, BDD r) -> BDDPair {
+        ++cx_calls;
+        return hswap(l, r);
+    };
+    BinOp ls = mtbdd_with_lockstep_to(n - 1, counted_hswap);
+    NodeOp cx = mtbdd_with_traverse_to(0, [ls](BDD node) -> BDD {
+        BDDPair pr = ls(LOW(node), HIGH(node));
+        PUSHREF(pr.first);
+        PUSHREF(pr.second);
+        BDD out = bdd_makenode(LEVEL(node), READREF(2), READREF(1));
+        POPREF(2);
+        return out;
+    });
+    BDD rcx = bdd_addref(cx(even));
+    EXPECT(rcx == even_short, "parity: CX from the last variable to the first drops it from the parity");
+    snprintf(msg, sizeof msg, "parity n=%d: CX runs its action at most %d times (2^%d without memoization)",
+             n, 2 * n, n - 2);
+    EXPECT(cx_calls <= 2 * n, msg);
+
+    bdd_delref(rx);
+    bdd_delref(rcx);
+    teardown();
+}
+
+/* ------------------------------------------------------------------------=
  * Parametrised operation, and every terminal domain at scale
  * ---------------------------------------------------------------------= */
 
@@ -1659,6 +1873,9 @@ int main() {
     test_differential();
     test_mtbdd_argument_checks();
     test_combinator_differential();
+    test_combinator_one_sided_reduced();
+    test_opid_intern_str();
+    test_combinator_parity_linear();
     test_operation_param_differential();
     test_all_domains();
 
