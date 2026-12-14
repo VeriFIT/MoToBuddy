@@ -170,6 +170,23 @@ PASS: lockstep_to exchanges whole subtrees (80 cases)
 PASS: lockstep_to exchanges the chosen children (320 cases)
 PASS: make_swap(paramL, paramR) exchanges LOW children (80 cases)
 
+== combinators: one-sided descent on reduced diagrams ==
+PASS: traverse_to with descent L on reduced diagrams rewrites the visited paths (180 cases)
+PASS: traverse_to with descent R on reduced diagrams rewrites the visited paths (180 cases)
+PASS: traverse_to L: a node shared under another parent level keeps its own result
+PASS: traverse_to R: a node shared under another parent level keeps its own result
+
+== op ids: string interning ==
+PASS: the same key interns to the same op id
+PASS: different keys intern to different op ids
+PASS: interned op ids are positive
+
+== combinators: work linear in nodes on the parity function ==
+PASS: parity: X on the last variable flips the parity
+PASS: parity n=24: X runs its action at most twice (2^23 without memoization)
+PASS: parity: CX from the last variable to the first drops it from the parity
+PASS: parity n=24: CX runs its action at most 48 times (2^22 without memoization)
+
 == differential: operation_param ==
 PASS: operation_param agrees with value tables on 320 random cases
 
@@ -191,5 +208,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=132 failed=0 xfailed=0
+passed=143 failed=0 xfailed=0
 All tests passed.
