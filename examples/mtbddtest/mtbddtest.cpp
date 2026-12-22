@@ -302,19 +302,22 @@ static void test_long_double_domains() {
     const uint64_t snan_bits = 0x7FF0000000000001ULL;
     double snan;
     memcpy(&snan, &snan_bits, sizeof snan);
-    BDD s1 = mtbdd_maketerminal(&snan, 0);
+    BDD s1 = bdd_addref(mtbdd_maketerminal(&snan, 0));
     uint64_t stored_bits;
     memcpy(&stored_bits, mtbdd_getTerminalValue(s1), sizeof stored_bits);
     EXPECT(stored_bits == snan_bits && mtbdd_maketerminal(&snan, 0) == s1,
            "DOUBLEVAL stores a signalling NaN bit-exactly and interns it once");
+    bdd_delref(s1);
 
     double mz = -0.0, pz = +0.0;
-    BDD zm = mtbdd_maketerminal(&mz, 0);
-    BDD zp = mtbdd_maketerminal(&pz, 0);
+    BDD zm = bdd_addref(mtbdd_maketerminal(&mz, 0));
+    BDD zp = bdd_addref(mtbdd_maketerminal(&pz, 0));
     EXPECT(zm != zp && zm == mtbdd_maketerminal(&mz, 0) &&
            std::signbit(*(double *)mtbdd_getTerminalValue(zm)) &&
            !std::signbit(*(double *)mtbdd_getTerminalValue(zp)),
            "DOUBLEVAL keeps -0.0 and +0.0 as two terminals, each with its sign");
+    bdd_delref(zm);
+    bdd_delref(zp);
     bdd_done();
 }
 

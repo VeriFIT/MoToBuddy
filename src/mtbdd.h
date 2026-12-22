@@ -28,6 +28,9 @@ typedef enum e_domainTypes{
    FLOATVAL,
    CHARVAL,
    UNSIGNEDVAL,
+   /* Terminals are equal iff their 64 bits are identical: -0.0 and +0.0
+    * are two terminals, and so are NaNs with different bits (on x86,
+    * 0.0/0.0 gives a NaN with the sign bit set, the NAN macro one without). */
    DOUBLEVAL,
    LDOUBLEVAL,
    LONGVAL,
