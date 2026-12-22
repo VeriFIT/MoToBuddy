@@ -1,5 +1,16 @@
 #include "mtbdd.h"
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+
+/* The bits of a DOUBLEVAL payload. Terminals are hashed and compared by
+ * these bits; memcpy avoids reading a double through an integer pointer. */
+static uint64_t mtbdd_double_bits(const void *value)
+{
+   uint64_t bits;
+   memcpy(&bits, value, sizeof bits);
+   return bits;
+}
 
 int         mtbddTerminalUsed;     /* Number of allocated terminal values */
 int         mtbddmaxTerminalSize;  /* Maximum allowed number of terminal values */
@@ -141,7 +152,7 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
          return foundTerminal;
 
       case DOUBLEVAL:
-         unsigned long doubleBits = *(unsigned long*)value;
+         uint64_t doubleBits = mtbdd_double_bits(value);
          unsigned lowDouble  = (unsigned)(doubleBits & 0xFFFFFFFF);
          unsigned highDouble = (unsigned)((doubleBits >> 32) & 0xFFFFFFFF);
          unsigned hashDouble = NODEHASH(MAXLEVEL, lowDouble, highDouble);
@@ -330,7 +341,11 @@ int mtbdd_findterminal(void *value, unsigned hash, mtbdd_terminal_type type){
             break;
 
          case DOUBLEVAL:
-            if (*(double*)value == mtbddterminalVals.doubleValues[index]) {
+            /* Bits, not ==, so the compare agrees with the hash: -0.0 and
+             * +0.0 hash apart and stay two terminals, and a NaN, never ==
+             * to itself, would otherwise get a new terminal every time. */
+            if (memcmp(value, &mtbddterminalVals.doubleValues[index],
+                       sizeof(double)) == 0) {
                return res;
             }
             break;
@@ -371,7 +386,7 @@ unsigned mtbdd_terminal_hash_gbc(void *value, mtbdd_terminal_type type){
          return NODEHASH(MAXLEVEL, lowLong, highLong);
 
       case DOUBLEVAL:
-         unsigned long doubleBits = *(unsigned long*)value;
+         uint64_t doubleBits = mtbdd_double_bits(value);
          unsigned lowDouble  = (unsigned)(doubleBits & 0xFFFFFFFF);
          unsigned highDouble = (unsigned)((doubleBits >> 32) & 0xFFFFFFFF);
          return NODEHASH(MAXLEVEL, lowDouble, highDouble);

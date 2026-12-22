@@ -9,6 +9,7 @@
 #undef CPLUSPLUS
 #endif
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -283,6 +284,26 @@ static void test_long_double_domains() {
     BDD d2 = mtbdd_maketerminal(&dv, 0);
     EXPECT(ISTERMINAL(d1) && d1 == d2, "DOUBLEVAL interns equal values");
     EXPECT(*(double *)mtbdd_getTerminalValue(d1) == dv, "DOUBLEVAL value roundtrip");
+
+    /* Terminals are hashed by the bits of the double, so they must also be
+     * compared by bits (#26). Under ==, -0.0 and +0.0 still split (different
+     * hash buckets), but every NaN got a new terminal in one bucket. */
+    double nan = NAN;
+    BDD n1 = bdd_addref(mtbdd_maketerminal(&nan, 0));
+    bool nan_same = ISTERMINAL(n1);
+    for (int i = 0; i < 2000 && nan_same; ++i)
+        nan_same = mtbdd_maketerminal(&nan, 0) == n1;
+    EXPECT(nan_same && std::isnan(*(double *)mtbdd_getTerminalValue(n1)),
+           "DOUBLEVAL interns repeated NaN as one terminal");
+    bdd_delref(n1);
+
+    double mz = -0.0, pz = +0.0;
+    BDD zm = mtbdd_maketerminal(&mz, 0);
+    BDD zp = mtbdd_maketerminal(&pz, 0);
+    EXPECT(zm != zp && zm == mtbdd_maketerminal(&mz, 0) &&
+           std::signbit(*(double *)mtbdd_getTerminalValue(zm)) &&
+           !std::signbit(*(double *)mtbdd_getTerminalValue(zp)),
+           "DOUBLEVAL keeps -0.0 and +0.0 as two terminals, each with its sign");
     bdd_done();
 }
 
