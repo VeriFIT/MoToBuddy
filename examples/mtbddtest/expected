@@ -16,6 +16,7 @@ PASS: LONGVAL value roundtrip
 PASS: DOUBLEVAL interns equal values
 PASS: DOUBLEVAL value roundtrip
 PASS: DOUBLEVAL interns repeated NaN as one terminal
+PASS: DOUBLEVAL stores a signalling NaN bit-exactly and interns it once
 PASS: DOUBLEVAL keeps -0.0 and +0.0 as two terminals, each with its sign
 
 == apply (binary / unary / param) ==
@@ -190,5 +191,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=131 failed=0 xfailed=0
+passed=132 failed=0 xfailed=0
 All tests passed.
