@@ -233,7 +233,9 @@ int mtbdd_insertvalue(void *value){
 
          index = mtbdd_IndexStackPop(&mtbddterminalVals);
          if(index == -1){index = mtbddLastValueIndex++;}
-         mtbddterminalVals.doubleValues[index] = *(double*)value;
+         /* memcpy, not =: lookup and rehash use these exact bits, and an
+          * x87 copy quiets a signalling NaN on the way through. */
+         memcpy(&mtbddterminalVals.doubleValues[index], value, sizeof(double));
          mtbddTerminalUsed++;
          break;
 
