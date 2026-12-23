@@ -239,6 +239,10 @@ PASS: direct registration does not freeze before first use
 PASS: first normalize freezes a directly registered callback
 Error: normalization already frozen for type 0
 PASS: register after first use is a hard error; callback unchanged
+Error: invalid value type 1 passed to evdd_register_normalize_function.
+PASS: register on an unknown type is a hard error
+Error: no normalize function for value type 1
+PASS: normalize without a callback is a hard error and does not freeze
 
 == set_normalization missing callbacks ==
 Error: missing callbacks for normalization strategy on type 0
@@ -415,5 +419,5 @@ PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
 ----------------------------------------
-passed=312 failed=0
+passed=314 failed=0
 All tests passed.

@@ -964,6 +964,19 @@ static void test_normalize_freeze_on_first_use(void) {
                EVDDVALUENORMALIZE(t) == high_unit_norm,
            "register after first use is a hard error; callback unchanged");
 
+    reset_errors();
+    evdd_register_normalize_function(evdd_value_type_number, high_unit_norm);
+    EXPECT(g_error_count >= 1, "register on an unknown type is a hard error");
+
+    /* No callback: nothing runs, so nothing freezes. */
+    evdd_value_type n = register_dbl_type();
+    reset_errors();
+    evdd_value_id lo = intern_dbl(n, 3.0), hi = intern_dbl(n, 6.0);
+    r = evdd_value_normalize(lo, hi);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_OP && r.w_low == lo &&
+               r.w_high == hi && !evdd_value_functions_list[n].strategy_frozen,
+           "normalize without a callback is a hard error and does not freeze");
+
     teardown_values();
 }
 
