@@ -621,6 +621,7 @@ static void test_intern_no_hash_fallback(void) {
 
 static unsigned g_unstable_hash = 0;
 static unsigned unstable_hash(void *) { return g_unstable_hash++; }
+static void cell_int(void *p, long long *cell) { cell[0] = int_val(p); }
 
 /* A new row must compare equal to itself and hash the same twice. Debug
  * builds report a violation as one BDD_OP; release builds skip the check.
@@ -659,6 +660,34 @@ static void test_intern_contract_check(void) {
                g_error_count == expected &&
                g_last_error == (expected ? BDD_OP : 0),
            "contract check: an unstable hash is reported in debug builds");
+
+    /* A cell type chooses its bucket by cell; the hash callback is still
+     * checked for returning the same value twice. */
+    evdd_value_type c = evdd_new_value_type();
+    evdd_register_cell_function(c, cell_int, 1);
+    evdd_register_hash_function(c, unstable_hash);
+    evdd_register_compare_function(c, int_cmp);
+    evdd_register_free_function(c, int_free_internals);
+    evdd_register_is_zero_function(c, int_is_zero);
+    evdd_register_is_one_function(c, int_is_one);
+    reset_errors();
+    v = intern_int(c, 8);
+    EXPECT(v != EVDD_VALUE_ZERO && get_int(v) == 8 &&
+               g_error_count == expected &&
+               g_last_error == (expected ? BDD_OP : 0),
+           "contract check: an unstable hash on a cell type is reported in debug builds");
+
+    /* No compare callback: intern falls back to pointer equality, and only
+     * the hash is checked. */
+    evdd_value_type p = evdd_new_value_type();
+    evdd_register_hash_function(p, int_hash);
+    evdd_register_free_function(p, int_free_internals);
+    evdd_register_is_zero_function(p, int_is_zero);
+    evdd_register_is_one_function(p, int_is_one);
+    reset_errors();
+    v = intern_int(p, 9);
+    EXPECT(v != EVDD_VALUE_ZERO && get_int(v) == 9 && g_error_count == 0,
+           "contract check: a type without a compare callback reports nothing");
 
     reset_errors();
     teardown_values();

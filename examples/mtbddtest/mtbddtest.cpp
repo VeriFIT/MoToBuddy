@@ -637,6 +637,15 @@ static void test_terminal_contract_check() {
                g_contract_last == (expected ? BDD_OP : 0),
            "contract check: an unstable hash is reported in debug builds");
 
+    /* No hash callback: only the compare is checked. */
+    unsigned nt = mtbdd_new_terminal_type();
+    mtbdd_register_compare_function(nt, int_cmp);
+    g_contract_errors = 0;
+    g_contract_last = 0;
+    BDD n = mtbdd_maketerminal(box_int(5), nt);
+    EXPECT(ISTERMINAL(n) && g_contract_errors == 0,
+           "contract check: a type without a hash callback reports nothing");
+
     bdd_error_hook(bdd_default_errhandler);
     bdd_done();
 }

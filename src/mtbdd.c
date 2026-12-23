@@ -104,9 +104,10 @@ static void mtbdd_check_new_terminal(void *value, mtbdd_terminal_type type,
                                     mtbdd_terminal_hash_function_t hashfun,
                                     unsigned hashed)
 {
+   /* Never NULL here: mtbdd_findterminal already rejected a missing compare. */
    mtbdd_terminal_compare_function_t cmp = CUSTOMCOMPARE(type);
 
-   if (cmp != NULL && !cmp(value, value)) {
+   if (!cmp(value, value)) {
       fprintf(stderr,
               "Error: compare for MTBDD terminal type %u is not reflexive\n",
               type);
