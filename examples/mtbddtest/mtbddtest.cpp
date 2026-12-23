@@ -9,6 +9,7 @@
 #undef CPLUSPLUS
 #endif
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -565,6 +566,78 @@ static void test_freefun_contract() {
     EXPECT(a2 == a, "maketerminal dedups equal CUSTOM values");
     EXPECT(g_freefun_calls == 1, "dedup frees unused new value via freefun");
 
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: hash/compare contract self-check (debug builds only)
+ * ---------------------------------------------------------------------= */
+
+static int g_contract_errors = 0;
+static int g_contract_last = 0;
+static void record_contract_error(int e) {
+    ++g_contract_errors;
+    g_contract_last = e;
+}
+
+static int dbl_eq_cmp(void *a, void *b) { return *(double *)a == *(double *)b; }
+static unsigned dbl_bits_hash(void *a) {
+    uint64_t bits;
+    memcpy(&bits, a, sizeof bits);
+    return (unsigned)(bits ^ (bits >> 32));
+}
+
+static unsigned g_unstable_hash = 0;
+static unsigned unstable_hash(void *) { return g_unstable_hash++; }
+
+static double *box_dbl(double v) {
+    double *p = (double *)malloc(sizeof(double));
+    *p = v;
+    return p;
+}
+
+/* A new CUSTOM terminal must compare equal to itself and hash the same
+ * twice. Debug builds report a violation as one BDD_OP; release builds skip
+ * the check. Either way the terminal is stored, since the handler returns. */
+static void test_terminal_contract_check() {
+    printf("\n== hash/compare contract check ==\n");
+#ifdef NDEBUG
+    const int expected = 0;
+#else
+    const int expected = 1;
+#endif
+    mtbdd_init(1000, 100);
+    bdd_setvarnum(1);
+    SETDOMAIN(CUSTOM);
+    unsigned dt = mtbdd_new_terminal_type();
+    mtbdd_register_compare_function(dt, dbl_eq_cmp);
+    mtbdd_register_hash_function(dt, dbl_bits_hash);
+    unsigned ut = mtbdd_new_terminal_type();
+    mtbdd_register_compare_function(ut, int_cmp);
+    mtbdd_register_hash_function(ut, unstable_hash);
+    bdd_error_hook(record_contract_error);
+
+    g_contract_errors = 0;
+    g_contract_last = 0;
+    BDD one = mtbdd_maketerminal(box_dbl(1.0), dt);
+    EXPECT(ISTERMINAL(one) && g_contract_errors == 0,
+           "contract check: a well-behaved terminal reports nothing");
+
+    g_contract_errors = 0;
+    g_contract_last = 0;
+    BDD nan = mtbdd_maketerminal(box_dbl(NAN), dt);
+    EXPECT(ISTERMINAL(nan) && g_contract_errors == expected &&
+               g_contract_last == (expected ? BDD_OP : 0),
+           "contract check: a NaN under == is reported in debug builds");
+
+    g_contract_errors = 0;
+    g_contract_last = 0;
+    BDD u = mtbdd_maketerminal(box_int(7), ut);
+    EXPECT(ISTERMINAL(u) && g_contract_errors == expected &&
+               g_contract_last == (expected ? BDD_OP : 0),
+           "contract check: an unstable hash is reported in debug builds");
+
+    bdd_error_hook(bdd_default_errhandler);
     bdd_done();
 }
 
@@ -1652,6 +1725,7 @@ int main() {
     test_combinators();
     test_constants_vs_terminal();
     test_freefun_contract();
+    test_terminal_contract_check();
     test_cube2();
     test_reinit();
     test_init_modes();

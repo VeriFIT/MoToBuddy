@@ -127,6 +127,11 @@ PASS: low-bit hash clusters still resolve after grow
 PASS: no-hash interns distinct values
 PASS: no-hash re-intern dedups via linear scan
 
+== intern hash/compare contract check ==
+PASS: contract check: a well-behaved value reports nothing
+PASS: contract check: a NaN under == is reported in debug builds
+PASS: contract check: an unstable hash is reported in debug builds
+
 == intern two types share index ==
 PASS: allocate scratch for two-type index test
 PASS: same payloads on two types never alias; both index-hits
@@ -409,5 +414,5 @@ PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
 ----------------------------------------
-passed=309 failed=0
+passed=312 failed=0
 All tests passed.

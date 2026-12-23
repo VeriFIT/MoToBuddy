@@ -673,8 +673,11 @@ static int evdd_value_cell_lookup(void *value, evdd_value_type type,
 
 #ifndef NDEBUG
 /* A new row must compare equal to itself, and a hash callback must return
- * the same value twice. The row is stored either way. Release builds skip
- * this. user_hashed means `hashed` came from the hash callback, not a cell. */
+ * the same value twice. A violation is reported through bdd_error(BDD_OP).
+ * The default handler exits, so a debug build stops at the first violation.
+ * If the installed handler returns, the row is stored as in a release build.
+ * Release builds skip this. user_hashed means `hashed` came from the hash
+ * callback, not a cell. */
 static void evdd_value_check_new_row(void *value, evdd_value_type type,
                                     evdd_value_compare_function_t cmp,
                                     int user_hashed, unsigned hashed)
@@ -682,18 +685,18 @@ static void evdd_value_check_new_row(void *value, evdd_value_type type,
     evdd_value_hash_function_t hashfun = EVDDVALUEHASH(type);
 
     if (cmp != NULL && !cmp(value, value)) {
-        printf("Error: compare for EVDD type %u is not reflexive\n", type);
+        fprintf(stderr, "Error: compare for EVDD type %u is not reflexive\n", type);
         bdd_error(BDD_OP);
     }
     if (hashfun == NULL)
         return;
     if (user_hashed) {
         if (hashfun(value) != hashed) {
-            printf("Error: hash for EVDD type %u changed between calls\n", type);
+            fprintf(stderr, "Error: hash for EVDD type %u changed between calls\n", type);
             bdd_error(BDD_OP);
         }
     } else if (hashfun(value) != hashfun(value)) {
-        printf("Error: hash for EVDD type %u changed between calls\n", type);
+        fprintf(stderr, "Error: hash for EVDD type %u changed between calls\n", type);
         bdd_error(BDD_OP);
     }
 }

@@ -71,6 +71,11 @@ PASS: freefun called on unused apply result
 PASS: maketerminal dedups equal CUSTOM values
 PASS: dedup frees unused new value via freefun
 
+== hash/compare contract check ==
+PASS: contract check: a well-behaved terminal reports nothing
+PASS: contract check: a NaN under == is reported in debug builds
+PASS: contract check: an unstable hash is reported in debug builds
+
 == mtbdd_cube2 ==
 PASS: cube2 does not mutate variable nodes
 PASS: cube2 returns an internal node at first var level
@@ -188,5 +193,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=129 failed=0 xfailed=0
+passed=132 failed=0 xfailed=0
 All tests passed.
