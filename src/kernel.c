@@ -138,7 +138,8 @@ static char *errorstrings[BDD_ERRNUM] =
   "Bad size argument",
   "Mismatch in bitvector size",
   "Illegal shift-left/right parameter",
-  "Division by zero" };
+  "Division by zero",
+  "Mismatched terminal types in apply" };
 
 
 /*=== OTHER INTERNAL DEFINITIONS =======================================*/

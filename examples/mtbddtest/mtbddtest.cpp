@@ -1639,6 +1639,105 @@ static void test_init_modes() {
 #endif
 }
 
+/* ------------------------------------------------------------------------=
+ * Tests: apply on terminals of two different CUSTOM types (#28)
+ * ---------------------------------------------------------------------= */
+
+/* BDD_TERMTYPE is reported once, the operation is never called on the mixed
+ * pair, and no partial result is cached. */
+static int g_termtype_errors = 0;
+static int g_termtype_last = 0;
+static void record_termtype_error(int e) {
+    ++g_termtype_errors;
+    g_termtype_last = e;
+}
+
+static int g_counted_calls = 0;
+static void *op_add_counted(void *l, void *r) {
+    ++g_counted_calls;
+    return op_add(l, r);
+}
+static void *op_add_param_counted(void *l, void *r, size_t p) {
+    ++g_counted_calls;
+    return op_add_param(l, r, p);
+}
+
+static char *dup_str(const char *s) {
+    char *p = (char *)malloc(strlen(s) + 1);
+    strcpy(p, s);
+    return p;
+}
+
+static void reset_termtype(void) {
+    g_termtype_errors = 0;
+    g_termtype_last = 0;
+    g_counted_calls = 0;
+}
+
+static void test_apply_type_mismatch() {
+    printf("\n== apply on mismatched terminal types ==\n");
+    Fixture f = setup_custom(2);
+    bdd_error_hook(record_termtype_error);
+
+    BDD i3 = bdd_addref(make_int_leaf(f, 3));
+    BDD s = bdd_addref(mtbdd_maketerminal(dup_str("x"), f.str_type));
+
+    reset_termtype();
+    EXPECT(mtbdd_apply(i3, s, op_add_counted) == 0 &&
+               g_termtype_errors == 1 && g_termtype_last == BDD_TERMTYPE &&
+               g_counted_calls == 0,
+           "apply on two leaf types reports BDD_TERMTYPE without calling op");
+
+    reset_termtype();
+    EXPECT(mtbdd_apply_param(s, i3, op_add_param_counted, 1) == 0 &&
+               g_termtype_errors == 1 && g_termtype_last == BDD_TERMTYPE &&
+               g_counted_calls == 0,
+           "apply_param on two leaf types reports BDD_TERMTYPE without calling op");
+
+    /* Mismatch only below the high edge: the low branch is a valid
+     * sub-result, the whole apply still fails, and nothing partial is
+     * cached, so a repeated call fails the same way. */
+    BDD l = bdd_addref(bdd_makenode(0, make_int_leaf(f, 1), make_int_leaf(f, 2)));
+    BDD r = bdd_addref(bdd_makenode(0, make_int_leaf(f, 10), s));
+    reset_termtype();
+    BDD bad1 = mtbdd_apply(l, r, op_add_counted);
+    int errs1 = g_termtype_errors;
+    reset_termtype();
+    BDD bad2 = mtbdd_apply(l, r, op_add_counted);
+    EXPECT(bad1 == 0 && errs1 == 1 && bad2 == 0 &&
+               g_termtype_errors == 1 && g_termtype_last == BDD_TERMTYPE,
+           "a mismatch deep in the diagram fails the apply, also when repeated");
+
+    /* Two mismatching pairs still give a single report. */
+    BDD rs = bdd_addref(bdd_makenode(
+        0, mtbdd_maketerminal(dup_str("a"), f.str_type),
+        mtbdd_maketerminal(dup_str("b"), f.str_type)));
+    reset_termtype();
+    EXPECT(mtbdd_apply(l, rs, op_add_counted) == 0 &&
+               g_termtype_errors == 1 && g_counted_calls == 0,
+           "several mismatching pairs are reported once");
+
+    /* After a failed apply, operands of one type still work. */
+    reset_termtype();
+    BDD ok = mtbdd_apply(l, l, op_add_counted);
+    EXPECT(g_termtype_errors == 0 && !ISCONST(ok) && leaf_int(LOW(ok)) == 2 &&
+               leaf_int(HIGH(ok)) == 4,
+           "apply on one type works after a mismatch was reported");
+
+    reset_termtype();
+    BDD with0 = mtbdd_apply(i3, 0, op_add_counted);
+    EXPECT(g_termtype_errors == 0 && ISTERMINAL(with0) && leaf_int(with0) == 3,
+           "a constant terminal mixes with a typed leaf without error");
+
+    bdd_delref(rs);
+    bdd_delref(r);
+    bdd_delref(l);
+    bdd_delref(s);
+    bdd_delref(i3);
+    bdd_error_hook(bdd_default_errhandler);
+    teardown();
+}
+
 int main() {
     printf("MoToBuddy MTBDD test suite\n");
 
@@ -1658,6 +1757,7 @@ int main() {
     test_guarded_variants();
     test_differential();
     test_mtbdd_argument_checks();
+    test_apply_type_mismatch();
     test_combinator_differential();
     test_operation_param_differential();
     test_all_domains();
