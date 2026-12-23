@@ -111,7 +111,7 @@ Follow MTBDD CUSTOM: several type ids share one unique table. The flag lives on 
 | Different `type_id`s, each with its own frozen normalization | **Yes** - max-magnitude on doubles, first-nonzero on exact, same `evddnodes` |
 | Apply / mul / makenode mixing two `type_id`s on one node | **No** - hard error (stricter than MTBDD apply, which only prints) |
 
-Weight-normalization strategy is set per `type_id` at registration and frozen until `evdd_done`. Translate walks the source, interns converted payloads under the destination `type_id`, then makenode so the destination strategy applies. ValueID 0 is bare absorb only; identity is a typed intern (`is_one` / `evdd_value_unit`), not a reserved id.
+Weight-normalization strategy is set per `type_id` at registration and frozen by `evdd_set_normalization` or by the first normalization that runs it, until `evdd_value_types_done`. Translate walks the source, interns converted payloads under the destination `type_id`, then makenode so the destination strategy applies. ValueID 0 is bare absorb only; identity is a typed intern (`is_one` / `evdd_value_unit`), not a reserved id.
 
 **Second manager.** Needed only if the same algebra must exist under two norms at once (double + L2 and double + max-magnitude). Out of scope: one type, one strategy.
 
