@@ -411,6 +411,8 @@ extern const BDD bddtrue;
 #define BVEC_SHIFT (-21)   /* Illegal shift-left/right parameter */
 #define BVEC_DIVZERO (-22) /* Division by zero */
 
+#define BDD_TERMTYPE (-23) /* MTBDD apply on terminals of different CUSTOM types */
+
 #define BDD_ERRNUM 24
 
 /*************************************************************************
