@@ -234,6 +234,12 @@ Error: normalization already frozen for type 0
 PASS: second set_normalization is a hard error
 PASS: frozen strategy is unchanged
 
+== normalize freeze on first use ==
+PASS: direct registration does not freeze before first use
+PASS: first normalize freezes a directly registered callback
+Error: normalization already frozen for type 0
+PASS: register after first use is a hard error; callback unchanged
+
 == set_normalization missing callbacks ==
 Error: missing callbacks for normalization strategy on type 0
 PASS: first-nonzero without mul/div/is_zero errors
@@ -409,5 +415,5 @@ PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
 ----------------------------------------
-passed=309 failed=0
+passed=312 failed=0
 All tests passed.

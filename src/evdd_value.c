@@ -362,9 +362,10 @@ void evdd_register_sqrt_function(evdd_value_type type,
     @param type Value type the callback belongs to.
     @param normalizefun Rewrites the two outgoing weights. NULL clears it.
 
-    Rejected once evdd_set_normalization has frozen this type. A later
-    callback would normalize new nodes differently from ones already
-    built. The previous registration is left in place.
+    Rejected once the type is frozen, by evdd_set_normalization or by the
+    first evdd_value_normalize that runs the callback. A later callback
+    would normalize new nodes differently from ones already built. The
+    previous registration is left in place.
 */
 void evdd_register_normalize_function(evdd_value_type type,
                                       evdd_value_normalize_function_t normalizefun)
@@ -1191,5 +1192,7 @@ evddNormResult evdd_value_normalize(evdd_value_id w_low, evdd_value_id w_high)
         bdd_error(BDD_OP);
         return r;
     }
+    /* Freeze on first use, so the callback cannot be swapped once nodes exist. */
+    evdd_value_functions_list[t].strategy_frozen = 1;
     return fn(w_low, w_high);
 }
