@@ -158,6 +158,7 @@ PASS: an invalid node is reported as BDD_ILLBDD
 PASS: apply on two leaf types reports BDD_TERMTYPE without calling op
 PASS: apply_param on two leaf types reports BDD_TERMTYPE without calling op
 PASS: a mismatch deep in the diagram fails the apply, also when repeated
+PASS: a mismatch deep in the diagram fails apply_param, also when repeated
 PASS: several mismatching pairs are reported once
 PASS: apply on one type works after a mismatch was reported
 PASS: a constant terminal mixes with a typed leaf without error
@@ -196,5 +197,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=135 failed=0 xfailed=0
+passed=136 failed=0 xfailed=0
 All tests passed.

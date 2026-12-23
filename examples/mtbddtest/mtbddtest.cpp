@@ -1708,6 +1708,15 @@ static void test_apply_type_mismatch() {
                g_termtype_errors == 1 && g_termtype_last == BDD_TERMTYPE,
            "a mismatch deep in the diagram fails the apply, also when repeated");
 
+    reset_termtype();
+    BDD badp1 = mtbdd_apply_param(l, r, op_add_param_counted, 1);
+    int errsp1 = g_termtype_errors;
+    reset_termtype();
+    BDD badp2 = mtbdd_apply_param(l, r, op_add_param_counted, 1);
+    EXPECT(badp1 == 0 && errsp1 == 1 && badp2 == 0 &&
+               g_termtype_errors == 1 && g_termtype_last == BDD_TERMTYPE,
+           "a mismatch deep in the diagram fails apply_param, also when repeated");
+
     /* Two mismatching pairs still give a single report. */
     BDD rs = bdd_addref(bdd_makenode(
         0, mtbdd_maketerminal(dup_str("a"), f.str_type),
