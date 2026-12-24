@@ -619,6 +619,80 @@ static void test_intern_no_hash_fallback(void) {
     teardown_values();
 }
 
+static unsigned g_unstable_hash = 0;
+static unsigned unstable_hash(void *) { return g_unstable_hash++; }
+static void cell_int(void *p, long long *cell) { cell[0] = int_val(p); }
+
+/* A new row must compare equal to itself and hash the same twice. Debug
+ * builds report a violation as one BDD_OP; release builds skip the check.
+ * Either way the row is stored, since test_errhandler returns. */
+static void test_intern_contract_check(void) {
+    printf("\n== intern hash/compare contract check ==\n");
+#ifdef NDEBUG
+    const int expected = 0;
+#else
+    const int expected = 1;
+#endif
+    (void)register_int_type(); /* keep the tested types away from type 0 */
+    evdd_value_type d = register_dbl_type();
+    evdd_value_type u = evdd_new_value_type();
+    evdd_register_hash_function(u, unstable_hash);
+    evdd_register_compare_function(u, int_cmp);
+    evdd_register_free_function(u, int_free_internals);
+    evdd_register_is_zero_function(u, int_is_zero);
+    evdd_register_is_one_function(u, int_is_one);
+
+    reset_errors();
+    evdd_value_id one = intern_dbl(d, 2.5);
+    EXPECT(one != EVDD_VALUE_ZERO && g_error_count == 0,
+           "contract check: a well-behaved value reports nothing");
+
+    reset_errors();
+    evdd_value_id nan = intern_dbl(d, NAN);
+    EXPECT(nan != EVDD_VALUE_ZERO && std::isnan(get_dbl(nan)) &&
+               g_error_count == expected &&
+               g_last_error == (expected ? BDD_OP : 0),
+           "contract check: a NaN under == is reported in debug builds");
+
+    reset_errors();
+    evdd_value_id v = intern_int(u, 7);
+    EXPECT(v != EVDD_VALUE_ZERO && get_int(v) == 7 &&
+               g_error_count == expected &&
+               g_last_error == (expected ? BDD_OP : 0),
+           "contract check: an unstable hash is reported in debug builds");
+
+    /* A cell type chooses its bucket by cell; the hash callback is still
+     * checked for returning the same value twice. */
+    evdd_value_type c = evdd_new_value_type();
+    evdd_register_cell_function(c, cell_int, 1);
+    evdd_register_hash_function(c, unstable_hash);
+    evdd_register_compare_function(c, int_cmp);
+    evdd_register_free_function(c, int_free_internals);
+    evdd_register_is_zero_function(c, int_is_zero);
+    evdd_register_is_one_function(c, int_is_one);
+    reset_errors();
+    v = intern_int(c, 8);
+    EXPECT(v != EVDD_VALUE_ZERO && get_int(v) == 8 &&
+               g_error_count == expected &&
+               g_last_error == (expected ? BDD_OP : 0),
+           "contract check: an unstable hash on a cell type is reported in debug builds");
+
+    /* No compare callback: intern falls back to pointer equality, and only
+     * the hash is checked. */
+    evdd_value_type p = evdd_new_value_type();
+    evdd_register_hash_function(p, int_hash);
+    evdd_register_free_function(p, int_free_internals);
+    evdd_register_is_zero_function(p, int_is_zero);
+    evdd_register_is_one_function(p, int_is_one);
+    reset_errors();
+    v = intern_int(p, 9);
+    EXPECT(v != EVDD_VALUE_ZERO && get_int(v) == 9 && g_error_count == 0,
+           "contract check: a type without a compare callback reports nothing");
+
+    reset_errors();
+    teardown_values();
+}
+
 static void test_intern_two_types_index(void) {
     printf("\n== intern two types share index ==\n");
     evdd_value_type ta = register_int_type();
@@ -2072,6 +2146,7 @@ int main(void) {
     test_intern_long_collision_chain();
     test_intern_clustered_hash();
     test_intern_no_hash_fallback();
+    test_intern_contract_check();
     test_intern_two_types_index();
     test_intern_index_survives_value_done();
     test_intern_dedup_freefun();
