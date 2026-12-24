@@ -19,6 +19,18 @@ PASS: DOUBLEVAL interns repeated NaN as one terminal
 PASS: DOUBLEVAL stores a signalling NaN bit-exactly and interns it once
 PASS: DOUBLEVAL keeps -0.0 and +0.0 as two terminals, each with its sign
 
+== LONG / DOUBLE terminals across GC and resize ==
+Garbage collection #1: 1009 nodes / 1000 free / 0.0s / 0.0s total
+PASS: LONGVAL terminals are found again after bdd_gbc
+Garbage collection #2: 1009 nodes / 0 free / 0.0s / 0.0s total
+Garbage collection #3: 2017 nodes / 0 free / 0.0s / 0.0s total
+PASS: LONGVAL terminals are found again after a node-table resize
+Garbage collection #1: 1009 nodes / 999 free / 0.0s / 0.0s total
+PASS: DOUBLEVAL terminals are found again after bdd_gbc
+Garbage collection #2: 1009 nodes / 0 free / 0.0s / 0.0s total
+Garbage collection #3: 2017 nodes / 0 free / 0.0s / 0.0s total
+PASS: DOUBLEVAL terminals are found again after a node-table resize
+
 == apply (binary / unary / param) ==
 PASS: apply add on leaves
 PASS: apply mul on leaves
@@ -191,5 +203,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=132 failed=0 xfailed=0
+passed=136 failed=0 xfailed=0
 All tests passed.

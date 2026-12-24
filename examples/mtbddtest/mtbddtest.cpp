@@ -9,6 +9,7 @@
 #undef CPLUSPLUS
 #endif
 
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -319,6 +320,81 @@ static void test_long_double_domains() {
     bdd_delref(zm);
     bdd_delref(zp);
     bdd_done();
+}
+
+/* LONGVAL and DOUBLEVAL terminals live in the node table, hashed by their
+ * value. bdd_gbc and a node-table resize recompute that hash for every live
+ * terminal (mtbdd_terminal_hash_gbc); a terminal rehashed into the wrong
+ * bucket would be duplicated on the next lookup. The table starts small so
+ * that the fill below forces a resize. */
+template <typename T>
+static void check_value_domain_rehash(domainTypes domain, const char *name,
+                                      const std::vector<T> &probes, T (*filler)(int)) {
+    char msg[128];
+    mtbdd_init(1000, 1000);
+    bdd_setvarnum(1);
+    SETDOMAIN(domain);
+
+    std::vector<BDD> kept;
+    /* Pass the vector's own bytes: copying a double through x87 would quiet
+     * the signalling NaN. */
+    std::vector<T> vals(probes);
+    for (T &v : vals)
+        kept.push_back(bdd_addref(mtbdd_maketerminal(&v, 0)));
+    auto all_found = [&]() {
+        for (size_t i = 0; i < vals.size(); ++i) {
+            if (mtbdd_maketerminal(&vals[i], 0) != kept[i] ||
+                memcmp(mtbdd_getTerminalValue(kept[i]), &vals[i], sizeof(T)) != 0)
+                return false;
+        }
+        return true;
+    };
+
+    bdd_gbc();
+    snprintf(msg, sizeof msg, "%s terminals are found again after bdd_gbc", name);
+    EXPECT(all_found(), msg);
+
+    const int before = bdd_getallocnum();
+    std::vector<BDD> fill;
+    for (int k = 0; k < 4000; ++k) {
+        T v = filler(k);
+        fill.push_back(bdd_addref(mtbdd_maketerminal(&v, 0)));
+    }
+    bool fill_found = bdd_getallocnum() > before;
+    for (int k = 0; k < 4000 && fill_found; ++k) {
+        T v = filler(k);
+        fill_found = mtbdd_maketerminal(&v, 0) == fill[k];
+    }
+    snprintf(msg, sizeof msg, "%s terminals are found again after a node-table resize",
+             name);
+    EXPECT(fill_found && all_found(), msg);
+
+    for (BDD b : fill) bdd_delref(b);
+    for (BDD b : kept) bdd_delref(b);
+    bdd_done();
+}
+
+static long long_filler(int k) { return 1000000L + k; }
+static double double_filler(int k) { return 0.5 + k; }
+
+static double double_from_bits(uint64_t bits) {
+    double d;
+    memcpy(&d, &bits, sizeof d);
+    return d;
+}
+
+static void test_value_domain_rehash() {
+    printf("\n== LONG / DOUBLE terminals across GC and resize ==\n");
+    check_value_domain_rehash<long>(LONGVAL, "LONGVAL",
+                                    {0L, -1L, LONG_MIN, LONG_MAX, 1234567890123L},
+                                    long_filler);
+    check_value_domain_rehash<double>(
+        DOUBLEVAL, "DOUBLEVAL",
+        {3.141592653589793, double_from_bits(0x8000000000000000ULL) /* -0.0 */,
+         0.0, double_from_bits(0x7FF8000000000000ULL) /* NaN */,
+         double_from_bits(0xFFF8000000000000ULL) /* -NaN */,
+         double_from_bits(0x7FF0000000000001ULL) /* signalling NaN */},
+        double_filler);
 }
 
 /* ------------------------------------------------------------------------=
@@ -1679,6 +1755,7 @@ int main() {
 
     test_terminal_types_and_intern();
     test_long_double_domains();
+    test_value_domain_rehash();
     test_apply_binary_unary_param();
     test_param_cache_full_sizet();
     test_apply_guarded();
