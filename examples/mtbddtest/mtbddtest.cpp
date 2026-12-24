@@ -386,7 +386,7 @@ static double double_from_bits(uint64_t bits) {
 static void test_value_domain_rehash() {
     printf("\n== LONG / DOUBLE terminals across GC and resize ==\n");
     check_value_domain_rehash<long>(LONGVAL, "LONGVAL",
-                                    {0L, -1L, LONG_MIN, LONG_MAX, 1234567890123L},
+                                    {0L, -1L, LONG_MIN, LONG_MAX, 1234567890L},
                                     long_filler);
     check_value_domain_rehash<double>(
         DOUBLEVAL, "DOUBLEVAL",
