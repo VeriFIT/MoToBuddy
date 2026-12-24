@@ -154,6 +154,15 @@ PASS: a NULL operation is reported as BDD_OP
 checkA
 PASS: an invalid node is reported as BDD_ILLBDD
 
+== apply on mismatched terminal types ==
+PASS: apply on two leaf types reports BDD_TERMTYPE without calling op
+PASS: apply_param on two leaf types reports BDD_TERMTYPE without calling op
+PASS: a mismatch deep in the diagram fails the apply, also when repeated
+PASS: a mismatch deep in the diagram fails apply_param, also when repeated
+PASS: several mismatching pairs are reported once
+PASS: apply on one type works after a mismatch was reported
+PASS: a constant terminal mixes with a typed leaf without error
+
 == differential: combinators ==
 PASS: traverse_to with descent LR swaps the target level (40 cases)
 PASS: traverse_to with descent LR rewrites the LOW and HIGH child (40 cases)
@@ -188,5 +197,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=129 failed=0 xfailed=0
+passed=136 failed=0 xfailed=0
 All tests passed.

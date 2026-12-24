@@ -458,6 +458,39 @@ mtbdd_terminal_type mtbdd_get_terminal_type(BDD terminal) {
 }
 
 
+/* Set by the apply recursions when two terminals of different CUSTOM types
+ * meet. The operation is not called, nothing computed from that point is
+ * cached, and the recursion unwinds; the entry point then reports
+ * BDD_TERMTYPE once and returns bddfalse. */
+static int mtbdd_apply_mismatch = 0;
+static mtbdd_terminal_type mtbdd_apply_mismatch_l, mtbdd_apply_mismatch_r;
+
+/* Nonzero (and recorded) if l and r are terminals that apply must not mix.
+ * The constant terminals stay compatible with every type. */
+static int mtbdd_apply_types_clash(BDD l, BDD r,
+                                   mtbdd_terminal_type tl,
+                                   mtbdd_terminal_type tr)
+{
+   if (domaintype != CUSTOM || ISCONST(l) || ISCONST(r) || tl == tr)
+      return 0;
+   mtbdd_apply_mismatch = 1;
+   mtbdd_apply_mismatch_l = tl;
+   mtbdd_apply_mismatch_r = tr;
+   return 1;
+}
+
+/* Entry-point side: report a mismatch found during the recursion. */
+static BDD mtbdd_apply_finish(BDD res, const char *who)
+{
+   if (!mtbdd_apply_mismatch)
+      return res;
+   mtbdd_apply_mismatch = 0;
+   fprintf(stderr, "Error: %s on terminals of CUSTOM types %u and %u\n",
+           who, mtbdd_apply_mismatch_l, mtbdd_apply_mismatch_r);
+   bdd_error(BDD_TERMTYPE);
+   return bddfalse;
+}
+
 BDD mtbdd_apply(BDD l, BDD r, void*(*op)(void*, void*)){
    CHECKa(l, bddfalse);
    CHECKa(r, bddfalse);
@@ -467,9 +500,10 @@ BDD mtbdd_apply(BDD l, BDD r, void*(*op)(void*, void*)){
       bdd_error(BDD_OP);
       return bddfalse;
    }
+   mtbdd_apply_mismatch = 0;
    BDD res = mtbdd_apply_rec(l,r,op);
 
-   return res;
+   return mtbdd_apply_finish(res, "mtbdd_apply");
 }
 
 BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
@@ -493,9 +527,8 @@ BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
         if (ISCONST(l)) decidingTerminalType = terminalTypeR;
         else decidingTerminalType = terminalTypeL;
 
-        if (domaintype == CUSTOM && !ISCONST(l) && !ISCONST(r) && terminalTypeL != terminalTypeR) {
-         printf("Mismatch of terminal types in APPLY. %d-%d %d-%d\n", l, terminalTypeL, r, terminalTypeR); // TODO CUSTOM ERROR
-        }
+        if (mtbdd_apply_types_clash(l, r, terminalTypeL, terminalTypeR))
+            return bddfalse;   /* not cached; the entry point reports it */
         void *resultValue = op(terminalValueL,terminalValueR );
         int reused;
         res = mtbdd_leaf_result(resultValue, decidingTerminalType,
@@ -521,6 +554,8 @@ BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
       }
 
       POPREF(2);
+      if (mtbdd_apply_mismatch)
+         return bddfalse;   /* a partial result must not be cached */
    }
    // add reference to cache
    BddCache_store(entry, &mtbdd_cache_apply, l, r, (int)(size_t)op, res);
@@ -545,9 +580,10 @@ BDD mtbdd_apply_param(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t par
       bdd_error(BDD_OP);
       return bddfalse;
    }
+   mtbdd_apply_mismatch = 0;
    BDD res = mtbdd_apply_param_rec(l,r,op,param);
 
-   return res;
+   return mtbdd_apply_finish(res, "mtbdd_apply_param");
 }
 
 BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t param) {
@@ -573,9 +609,8 @@ BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t
         if (ISCONST(l)) decidingTerminalType = terminalTypeR;
         else decidingTerminalType = terminalTypeL;
 
-        if (domaintype == CUSTOM && !ISCONST(l) && !ISCONST(r) && terminalTypeL != terminalTypeR) {
-         printf("Mismatch of terminal types in APPLY. %d-%d %d-%d\n", l, terminalTypeL, r, terminalTypeR);
-        }
+        if (mtbdd_apply_types_clash(l, r, terminalTypeL, terminalTypeR))
+            return bddfalse;   /* not cached; the entry point reports it */
         void *resultValue = op(terminalValueL,terminalValueR, param);
         int reused;
         res = mtbdd_leaf_result(resultValue, decidingTerminalType,
@@ -601,6 +636,8 @@ BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t
       }
 
       POPREF(2);
+      if (mtbdd_apply_mismatch)
+         return bddfalse;   /* a partial result must not be cached */
    }
    // add reference to cache
    BddCache_store4_sizet(entry, &mtbdd_cache_apply, l, r, (int)(size_t)op, param, res);
