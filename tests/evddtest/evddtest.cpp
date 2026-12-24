@@ -944,6 +944,42 @@ static void test_normalize_custom_and_freeze(void) {
     teardown_values();
 }
 
+static void test_normalize_freeze_on_first_use(void) {
+    printf("\n== normalize freeze on first use ==\n");
+    evdd_value_type t = register_dbl_type();
+
+    reset_errors();
+    evdd_register_normalize_function(t, high_unit_norm);
+    evdd_register_normalize_function(t, high_unit_norm);
+    EXPECT(g_error_count == 0 && !evdd_value_functions_list[t].strategy_frozen,
+           "direct registration does not freeze before first use");
+
+    evddNormResult r = evdd_value_normalize(intern_dbl(t, 3.0), intern_dbl(t, 6.0));
+    EXPECT(evdd_value_is_one(r.w_high) && evdd_value_functions_list[t].strategy_frozen,
+           "first normalize freezes a directly registered callback");
+
+    reset_errors();
+    evdd_register_normalize_function(t, NULL);
+    EXPECT(g_error_count >= 1 && g_last_error == BDD_OP &&
+               EVDDVALUENORMALIZE(t) == high_unit_norm,
+           "register after first use is a hard error; callback unchanged");
+
+    reset_errors();
+    evdd_register_normalize_function(evdd_value_type_number, high_unit_norm);
+    EXPECT(g_error_count >= 1, "register on an unknown type is a hard error");
+
+    /* No callback: nothing runs, so nothing freezes. */
+    evdd_value_type n = register_dbl_type();
+    reset_errors();
+    evdd_value_id lo = intern_dbl(n, 3.0), hi = intern_dbl(n, 6.0);
+    r = evdd_value_normalize(lo, hi);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_OP && r.w_low == lo &&
+               r.w_high == hi && !evdd_value_functions_list[n].strategy_frozen,
+           "normalize without a callback is a hard error and does not freeze");
+
+    teardown_values();
+}
+
 static void test_set_normalization_missing_callbacks(void) {
     printf("\n== set_normalization missing callbacks ==\n");
     evdd_value_type t = evdd_new_value_type();
@@ -2084,6 +2120,7 @@ int main(void) {
     test_normalize_max_magnitude();
     test_normalize_l2();
     test_normalize_custom_and_freeze();
+    test_normalize_freeze_on_first_use();
     test_set_normalization_missing_callbacks();
     test_two_types_two_norms();
     test_independent_of_bdd_init();
