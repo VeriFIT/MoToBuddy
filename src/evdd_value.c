@@ -365,12 +365,15 @@ void evdd_register_sqrt_function(evdd_value_type type,
     Rejected once the type is frozen, by evdd_set_normalization or by the
     first evdd_value_normalize that runs the callback. A later callback
     would normalize new nodes differently from ones already built. The
-    previous registration is left in place.
+    previous registration is left in place. Registering the current callback
+    again is accepted. evdd_value_done lifts the freeze.
 */
 void evdd_register_normalize_function(evdd_value_type type,
                                       evdd_value_normalize_function_t normalizefun)
 {
     if (!evdd_value_check_type(type, "evdd_register_normalize_function"))
+        return;
+    if (evdd_value_functions_list[type].normalizefun == normalizefun)
         return;
     if (evdd_value_functions_list[type].strategy_frozen) {
         printf("Error: normalization already frozen for type %u\n", type);
@@ -378,6 +381,9 @@ void evdd_register_normalize_function(evdd_value_type type,
         return;
     }
     evdd_value_functions_list[type].normalizefun = normalizefun;
+    /* Set here, not on first use: a built-in kept across evdd_value_done
+     * must not turn into CUSTOM when it freezes again. */
+    evdd_value_functions_list[type].strategy = EVDD_NORMALIZE_CUSTOM;
 }
 
 void evdd_set_normalization(evdd_value_type type, evddNormalizeStrategy strategy)
@@ -390,6 +396,8 @@ void evdd_set_normalization(evdd_value_type type, evddNormalizeStrategy strategy
 
     fns = &evdd_value_functions_list[type];
     if (fns->strategy_frozen) {
+        if (fns->strategy == strategy)
+            return;   /* already in effect */
         printf("Error: normalization already frozen for type %u\n", type);
         bdd_error(BDD_OP);
         return;
@@ -817,10 +825,13 @@ void evdd_value_done(void)
     evddValueUsed = 0;
     evddmaxValueSize = 0;
     evddLastValueIndex = 0;
-    /* No rows left, so hash, compare, cell, and is-zero may be registered again. */
+    /* No rows left, so hash, compare, cell, is-zero, and the normalization
+     * may be registered again. */
     if (evdd_value_functions_list != NULL) {
-        for (i = 0; i < evdd_value_type_number; i++)
+        for (i = 0; i < evdd_value_type_number; i++) {
             evdd_value_functions_list[i].interned = 0;
+            evdd_value_functions_list[i].strategy_frozen = 0;
+        }
     }
 }
 

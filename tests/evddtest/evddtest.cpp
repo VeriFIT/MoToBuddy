@@ -980,6 +980,87 @@ static void test_normalize_freeze_on_first_use(void) {
     teardown_values();
 }
 
+/* The freeze rejects a change of norm, not a repeat of the current one. */
+static void test_normalize_freeze_repeat(void) {
+    printf("\n== normalize freeze: repeated setup ==\n");
+    evdd_value_type t = register_dbl_type();
+    evdd_register_normalize_function(t, high_unit_norm);
+    evdd_value_normalize(intern_dbl(t, 3.0), intern_dbl(t, 6.0));
+    EXPECT(evdd_value_functions_list[t].strategy_frozen &&
+               evdd_value_functions_list[t].strategy == EVDD_NORMALIZE_CUSTOM,
+           "freeze on first use reports CUSTOM");
+
+    reset_errors();
+    evdd_set_normalization(t, EVDD_NORMALIZE_CUSTOM);
+    EXPECT(g_error_count == 0 && EVDDVALUENORMALIZE(t) == high_unit_norm,
+           "set CUSTOM after first use is accepted");
+    evdd_register_normalize_function(t, high_unit_norm);
+    EXPECT(g_error_count == 0, "registering the same callback again is accepted");
+
+    reset_errors();
+    evdd_set_normalization(t, EVDD_NORMALIZE_LOW);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_OP &&
+               EVDDVALUENORMALIZE(t) == high_unit_norm,
+           "set LOW after first use is a hard error");
+
+    evdd_value_type b = register_dbl_type();
+    evdd_set_normalization(b, EVDD_NORMALIZE_LOW);
+    reset_errors();
+    evdd_set_normalization(b, EVDD_NORMALIZE_LOW);
+    EXPECT(g_error_count == 0, "setting the same built-in again is accepted");
+    evdd_set_normalization(b, EVDD_NORMALIZE_CUSTOM);
+    EXPECT(g_error_count == 1 &&
+               evdd_value_functions_list[b].strategy == EVDD_NORMALIZE_LOW,
+           "set CUSTOM on a frozen built-in is a hard error");
+
+    teardown_values();
+}
+
+/* evdd_value_done drops every weight, so the next session may pick any norm. */
+static void test_normalize_freeze_second_session(void) {
+    printf("\n== normalize freeze: second session ==\n");
+    evdd_value_type t = register_dbl_type();
+    evdd_value_type b = register_dbl_type();
+    evdd_register_normalize_function(t, high_unit_norm);
+    evdd_set_normalization(b, EVDD_NORMALIZE_LOW);
+    evdd_init(100);
+    evdd_makenode(0, evdd_const(intern_dbl(t, 3.0)), evdd_const(intern_dbl(t, 6.0)));
+
+    evdd_done();
+    reset_errors();
+    evdd_set_normalization(t, EVDD_NORMALIZE_LOW);
+    EXPECT(g_error_count == 1, "evdd_done alone keeps the freeze");
+
+    evdd_value_done();
+    EXPECT(!evdd_value_functions_list[t].strategy_frozen &&
+               !evdd_value_functions_list[b].strategy_frozen,
+           "evdd_value_done lifts the freeze");
+
+    evdd_init(100);
+    reset_errors();
+    evdd_register_normalize_function(t, high_unit_norm);
+    EVDD e = evdd_makenode(0, evdd_const(intern_dbl(t, 3.0)),
+                           evdd_const(intern_dbl(t, 6.0)));
+    EXPECT(g_error_count == 0 && nearly(get_dbl(e.w), 6.0),
+           "second session registers and runs the same callback");
+
+    /* Kept from the first session: still LOW, also after freezing on use. */
+    evddNormResult r = evdd_value_normalize(intern_dbl(b, 3.0), intern_dbl(b, 6.0));
+    EXPECT(evdd_value_is_one(r.w_low) && evdd_value_functions_list[b].strategy_frozen &&
+               evdd_value_functions_list[b].strategy == EVDD_NORMALIZE_LOW,
+           "a built-in kept across sessions refreezes as itself");
+
+    evdd_done();
+    evdd_value_done();
+    reset_errors();
+    evdd_set_normalization(t, EVDD_NORMALIZE_LOW);
+    r = evdd_value_normalize(intern_dbl(t, 3.0), intern_dbl(t, 6.0));
+    EXPECT(g_error_count == 0 && evdd_value_is_one(r.w_low),
+           "a new session may choose another strategy");
+
+    teardown_values();
+}
+
 static void test_set_normalization_missing_callbacks(void) {
     printf("\n== set_normalization missing callbacks ==\n");
     evdd_value_type t = evdd_new_value_type();
@@ -2121,6 +2202,8 @@ int main(void) {
     test_normalize_l2();
     test_normalize_custom_and_freeze();
     test_normalize_freeze_on_first_use();
+    test_normalize_freeze_repeat();
+    test_normalize_freeze_second_session();
     test_set_normalization_missing_callbacks();
     test_two_types_two_norms();
     test_independent_of_bdd_init();

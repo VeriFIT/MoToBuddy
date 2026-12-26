@@ -244,6 +244,24 @@ PASS: register on an unknown type is a hard error
 Error: no normalize function for value type 1
 PASS: normalize without a callback is a hard error and does not freeze
 
+== normalize freeze: repeated setup ==
+PASS: freeze on first use reports CUSTOM
+PASS: set CUSTOM after first use is accepted
+PASS: registering the same callback again is accepted
+Error: normalization already frozen for type 0
+PASS: set LOW after first use is a hard error
+PASS: setting the same built-in again is accepted
+Error: normalization already frozen for type 1
+PASS: set CUSTOM on a frozen built-in is a hard error
+
+== normalize freeze: second session ==
+Error: normalization already frozen for type 0
+PASS: evdd_done alone keeps the freeze
+PASS: evdd_value_done lifts the freeze
+PASS: second session registers and runs the same callback
+PASS: a built-in kept across sessions refreezes as itself
+PASS: a new session may choose another strategy
+
 == set_normalization missing callbacks ==
 Error: missing callbacks for normalization strategy on type 0
 PASS: first-nonzero without mul/div/is_zero errors
@@ -419,5 +437,5 @@ PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
 ----------------------------------------
-passed=314 failed=0
+passed=325 failed=0
 All tests passed.
