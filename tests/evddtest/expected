@@ -316,6 +316,16 @@ PASS: makenode weight-normalizes then calls raw
 PASS: makenode high weight is w_high/incoming
 PASS: makenode and raw agree on normalized key
 
+== zero-weight edges ==
+PASS: zero edge: evdd_init
+PASS: zero edge: low weight normalized to zero
+PASS: zero edge: high weight normalized to zero
+PASS: zero edge: caller passes a zero-weight child
+PASS: zero edge: makenode_raw drops the child too
+PASS: zero edge: two zero edges reduce to FALSE
+PASS: zero edge: evdd_normalize agrees
+PASS: zero edge: normalizing a zero-weight root gives FALSE
+
 == evdd_normalize ==
 PASS: normalize: evdd_init
 PASS: normalize false is false
@@ -437,5 +447,5 @@ PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
 ----------------------------------------
-passed=325 failed=0
+passed=333 failed=0
 All tests passed.

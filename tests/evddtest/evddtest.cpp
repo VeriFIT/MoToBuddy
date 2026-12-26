@@ -1239,6 +1239,65 @@ static void test_makenode_raw(void) {
     teardown_values();
 }
 
+/** Doubles equal within 1e-12, and zero below it. */
+static int tol_cmp(void *a, void *b) {
+    return std::fabs(dbl_val(a) - dbl_val(b)) < 1e-12;
+}
+static int tol_is_zero(void *a) { return std::fabs(dbl_val(a)) < 1e-12; }
+static int tol_is_one(void *a) { return std::fabs(dbl_val(a) - 1.0) < 1e-12; }
+
+/** A weight that becomes zero must drop its child: 0 * f is one function. */
+static void test_evdd_zero_weight_edge(void) {
+    printf("\n== zero-weight edges ==\n");
+
+    EXPECT(evdd_init(64) == 0, "zero edge: evdd_init");
+    evdd_value_type t = evdd_new_value_type();
+    evdd_register_compare_function(t, tol_cmp); /* no hash: linear search */
+    evdd_register_free_function(t, int_free_internals);
+    evdd_register_mul_function(t, dbl_mul);
+    evdd_register_div_function(t, dbl_div);
+    evdd_register_is_zero_function(t, tol_is_zero);
+    evdd_register_is_one_function(t, tol_is_one);
+    evdd_register_abs_cmp_function(t, dbl_abs_cmp);
+    evdd_set_normalization(t, EVDD_NORMALIZE_MAX_MAGNITUDE);
+
+    EVDD big = evdd_const(intern_dbl(t, 1000.0));
+    EVDD child = evdd_makenode(1, unit_const_dbl(t),
+                               evdd_const(intern_dbl(t, 0.5)));
+    EVDD tiny = child;
+    tiny.w = intern_dbl(t, 1e-10); /* nonzero, but 1e-10 / 1000 is zero */
+    EVDD zero_child = child;
+    zero_child.w = EVDD_VALUE_ZERO;
+
+    EVDD low = evdd_makenode(0, evdd_false(), big);
+    EVDD high = evdd_makenode(0, big, evdd_false());
+    EVDD r = evdd_makenode(0, tiny, big);
+    EXPECT(r.node == low.node && r.w == low.w,
+           "zero edge: low weight normalized to zero");
+    r = evdd_makenode(0, big, tiny);
+    EXPECT(r.node == high.node && r.w == high.w,
+           "zero edge: high weight normalized to zero");
+    r = evdd_makenode(0, zero_child, big);
+    EXPECT(r.node == low.node && r.w == low.w,
+           "zero edge: caller passes a zero-weight child");
+
+    EVDD unit = unit_const_dbl(t);
+    EVDD raw = evdd_makenode_raw(0, zero_child, unit);
+    EXPECT(raw.node == evdd_makenode_raw(0, evdd_false(), unit).node,
+           "zero edge: makenode_raw drops the child too");
+    EXPECT(EVDDISFALSE(evdd_makenode_raw(0, zero_child, evdd_false())),
+           "zero edge: two zero edges reduce to FALSE");
+
+    /* Raw node (1e-10 * child, 1000), normalized as a diagram. */
+    r = evdd_normalize(evdd_makenode_raw(0, tiny, big));
+    EXPECT(r.node == low.node, "zero edge: evdd_normalize agrees");
+    EXPECT(EVDDISFALSE(evdd_normalize(zero_child)),
+           "zero edge: normalizing a zero-weight root gives FALSE");
+
+    evdd_done();
+    teardown_values();
+}
+
 static void test_evdd_normalize(void) {
     printf("\n== evdd_normalize ==\n");
 
@@ -2209,6 +2268,7 @@ int main(void) {
     test_independent_of_bdd_init();
     test_node_table_init();
     test_makenode_raw();
+    test_evdd_zero_weight_edge();
     test_evdd_normalize();
     test_evdd_normalize_under_gc();
     test_evdd_refs_gbc();

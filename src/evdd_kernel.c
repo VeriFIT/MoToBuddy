@@ -272,6 +272,18 @@ EVDD evdd_makenode_raw(unsigned int level, EVDD low, EVDD high)
         return evdd_false();
     }
 
+    /* 0 * f is 0 whatever f is, so a zero edge always goes to the terminal.
+     * The weight may only now have become zero, by normalization in a type
+     * that rounds small values to zero. */
+    if (evdd_value_is_zero(wl)) {
+        lchild = EVDD_TRUE_NODE;
+        wl = EVDD_VALUE_ZERO;
+    }
+    if (evdd_value_is_zero(wh)) {
+        hchild = EVDD_TRUE_NODE;
+        wh = EVDD_VALUE_ZERO;
+    }
+
     if (lchild == hchild && wl == wh) {
         out.node = lchild;
         out.w = wl;
@@ -397,6 +409,8 @@ EVDD evdd_normalize(EVDD root)
         return evdd_false();
     }
 
+    if (evdd_value_is_zero(root.w))
+        return evdd_false();
     if (EVDDISCONST(root.node))
         return root;
 
@@ -416,6 +430,8 @@ EVDD evdd_normalize(EVDD root)
     out.w = evdd_value_mul(root.w, out.w);
     evddrefstacktop = saved;
     free(memo);
+    if (evdd_value_is_zero(out.w)) /* the product may round to zero */
+        return evdd_false();
     return out;
 }
 
