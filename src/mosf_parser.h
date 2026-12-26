@@ -36,11 +36,37 @@ using json = nlohmann::json;
  * A type present in binary_ops is treated as BinaryNodeOp by is_binary()
  * and by traverse_to's implicit rebuild path; a type present in node_ops is
  * treated as NodeOp. Registering the same name in both maps is undefined.
+ *
+ * Results of extension ops are cached (see "Operation identity" in
+ * mtbddop.h). Within one registry, equal JSON must therefore give ops that
+ * compute the same function: a factory must not depend on state that changes
+ * between calls. Different registries never share cached results, and parse()
+ * and load() work on a copy, so a type name may be remapped between files.
  * ---------------------------------------------------------------------- */
+
+/** Number unique to one registry object. A copy gets a new one, because
+ *  either object may be changed afterwards. */
+class RegistryId {
+    static int next() {
+        static int last = 0;
+        return ++last;
+    }
+    int value = next();
+
+public:
+    RegistryId() = default;
+    RegistryId(const RegistryId&) {}
+    RegistryId& operator=(const RegistryId&) {
+        value = next();
+        return *this;
+    }
+    int get() const { return value; }
+};
 
 struct ExtensionRegistry {
     std::unordered_map<std::string, std::function<NodeOp      (const json&)>> node_ops;
     std::unordered_map<std::string, std::function<BinaryNodeOp(const json&)>> binary_ops;
+    RegistryId id;  ///< Part of the op id of every extension op.
 };
 
 /* -------------------------------------------------------------------------
@@ -91,11 +117,12 @@ int resolve_target(const json& j, const VarMap& vars) {
     throw std::runtime_error("Target must have \"level\" or \"var\"");
 }
 
-/* Id of an extension op: its canonical JSON. A factory sees only the JSON
- * object, so equal JSON must mean an op that computes the same function;
- * a factory must therefore be pure (no hidden state that changes results). */
-inline int extension_op_id(const char* tag, const json& j) {
-    return mtbdd_opid_intern_str(std::string("mosf:") + tag + ":" + j.dump());
+/* Id of an extension op: its registry, which decides what the type name
+ * means, and its canonical JSON, which is all a factory sees. */
+inline int extension_op_id(const ExtensionRegistry& reg, const char* tag,
+                           const json& j) {
+    return mtbdd_opid_intern_str("mosf:" + std::to_string(reg.id.get()) + ":" +
+                                 tag + ":" + j.dump());
 }
 
 /* ---- forward declarations ------------------------------------------------ */
@@ -153,7 +180,7 @@ PutInOp parse_put_in_op(const json& j, const DefMap& defs, const VarMap& vars,
     {
         auto it = reg.node_ops.find(type);
         if (it != reg.node_ops.end()) {
-            Op inner(extension_op_id("node", j), it->second(j));
+            Op inner(extension_op_id(reg, "node", j), it->second(j));
             return PutInOp(mtbdd_opid_intern(MTBDD_OPK_PUTIN_NODE, {}, {inner.id}),
                            [inner](BDD node, BDD /*received*/) -> BDD {
                                return inner(node);
@@ -309,7 +336,7 @@ Op parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
     {
         auto it = reg.node_ops.find(type);
         if (it != reg.node_ops.end())
-            return Op(extension_op_id("node", j), it->second(j));
+            return Op(extension_op_id(reg, "node", j), it->second(j));
     }
 
     throw std::runtime_error("Unknown NodeOp type: " + type);
@@ -348,7 +375,7 @@ BinOp parse_binary_op(const json& j, const DefMap& defs, const VarMap& vars,
     {
         auto it = reg.binary_ops.find(type);
         if (it != reg.binary_ops.end())
-            return BinOp(extension_op_id("binary", j), it->second(j));
+            return BinOp(extension_op_id(reg, "binary", j), it->second(j));
     }
 
     throw std::runtime_error("Unknown BinaryNodeOp type: " + type);
@@ -560,7 +587,7 @@ MOSFFile parse(const json& j, const ExtensionRegistry& reg = {}) {
     f.tree = j.at("tree").get<std::string>();
     f.reg  = reg;
     f.vars = detail::parse_vars(j);
-    f.defs = detail::parse_defs(j, f.vars, reg);
+    f.defs = detail::parse_defs(j, f.vars, f.reg);
     f.ops  = j.at("ops");
     f._init();
     return f;

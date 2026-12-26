@@ -41,6 +41,7 @@
 
 #include "bdd.h"
 #include "mtbddop.h"
+#include "mosf_parser.h"
 
 /* ------------------------------------------------------------------------=
  * Minimal test harness
@@ -1314,6 +1315,73 @@ static void test_opid_intern_str() {
     EXPECT(a1 > 0 && b > 0, "interned op ids are positive");
 }
 
+/* Two registries may give one type name different meanings. Cached results
+ * of one must not be returned for the other, while equal ops of one registry
+ * still share an id. No GC runs in between: a GC would empty the cache. */
+static void test_extension_registry_ids() {
+    printf("\n== op ids: extension registries ==\n");
+    using mosf::json;
+    using mosf::detail::parse_node_op;
+    Fixture f = setup_custom(2);
+    BDD i1 = bdd_addref(make_int_leaf(f, 1));
+    BDD i2 = bdd_addref(make_int_leaf(f, 2));
+    BDD i3 = bdd_addref(make_int_leaf(f, 3));
+    BDD x = bdd_addref(bdd_makenode(0, i1, i2));
+
+    auto swap_op = [](const json &) -> NodeOp { return mtbdd_make_swap(); };
+    auto low3_op = [i3](const json &) -> NodeOp {
+        return [i3](BDD n) -> BDD { return bdd_makenode(LEVEL(n), i3, HIGH(n)); };
+    };
+    auto keep_op = [](const json &) -> BinaryNodeOp {
+        return [](BDD l, BDD r) -> BDDPair { return BDDPair(l, r); };
+    };
+    auto cross_op = [](const json &) -> BinaryNodeOp {
+        return [](BDD l, BDD r) -> BDDPair { return BDDPair(r, l); };
+    };
+    auto is_pair = [](BDD n, int lo, int hi) {
+        return !ISCONST(n) && !ISTERMINAL(n) && leaf_int(LOW(n)) == lo &&
+               leaf_int(HIGH(n)) == hi;
+    };
+
+    json node_j = json::parse(
+        R"({"type":"traverse_to","target":{"level":0},"action":{"type":"myop"}})");
+    mosf::ExtensionRegistry ra, rb;
+    ra.node_ops["myop"] = swap_op;
+    rb.node_ops["myop"] = low3_op;
+    Op a = parse_node_op(node_j, {}, {}, ra), b = parse_node_op(node_j, {}, {}, rb);
+    BDD xa = bdd_addref(a(x)), xb = bdd_addref(b(x));
+    EXPECT(is_pair(xa, 2, 1) && is_pair(xb, 3, 2),
+           "a node op of one registry does not get the other's cached result");
+
+    mosf::ExtensionRegistry rc, rd;
+    rc.binary_ops["myop"] = keep_op;
+    rd.binary_ops["myop"] = cross_op;
+    Op c = parse_node_op(node_j, {}, {}, rc), d = parse_node_op(node_j, {}, {}, rd);
+    BDD xc = bdd_addref(c(x)), xd = bdd_addref(d(x));
+    EXPECT(is_pair(xc, 1, 2) && is_pair(xd, 2, 1),
+           "a binary op of one registry does not get the other's cached result");
+
+    /* One registry object, with the name remapped between two files. */
+    json file_j = {{"tree", "t"}, {"ops", json::array({node_j, node_j})}};
+    mosf::ExtensionRegistry re;
+    re.node_ops["myop"] = swap_op;
+    mosf::MOSFFile f1 = mosf::parse(file_j, re);
+    BDD x1 = bdd_addref(f1.next().op(x));
+    re.node_ops["myop"] = low3_op;
+    mosf::MOSFFile f2 = mosf::parse(file_j, re);
+    Op first = f2.next().op, second = f2.next().op;
+    BDD x2 = bdd_addref(first(x));
+    EXPECT(is_pair(x1, 2, 1) && is_pair(x2, 3, 2),
+           "remapping a type name between two files takes effect");
+    EXPECT(first.id != MTBDD_OPID_NONE && first.id == second.id,
+           "equal extension ops of one file share an op id");
+
+    BDD refs[] = {x2, x1, xd, xc, xb, xa, x, i3, i2, i1};
+    for (BDD n : refs)
+        bdd_delref(n);
+    teardown();
+}
+
 /* MEDUSA#38: on the parity function over n variables (2n nodes, 2^n paths)
  * an X on the last variable and a CX from the last variable to the first
  * must touch each node a bounded number of times, not each path. Without
@@ -1910,6 +1978,7 @@ int main() {
     test_combinator_differential();
     test_combinator_one_sided_reduced();
     test_opid_intern_str();
+    test_extension_registry_ids();
     test_combinator_parity_linear();
     test_operation_param_differential();
     test_all_domains();
