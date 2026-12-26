@@ -1294,6 +1294,14 @@ static void test_evdd_zero_weight_edge(void) {
     EXPECT(EVDDISFALSE(evdd_normalize(zero_child)),
            "zero edge: normalizing a zero-weight root gives FALSE");
 
+    /* The root weight and the factor pulled out of the node are both 1e-7,
+     * so neither is zero, but their product is. */
+    EVDD small = evdd_makenode_raw(0, evdd_const(intern_dbl(t, 1e-7)),
+                                   evdd_const(intern_dbl(t, 5e-8)));
+    small.w = intern_dbl(t, 1e-7);
+    EXPECT(!evdd_value_is_zero(small.w) && EVDDISFALSE(evdd_normalize(small)),
+           "zero edge: a root product that rounds to zero gives FALSE");
+
     evdd_done();
     teardown_values();
 }

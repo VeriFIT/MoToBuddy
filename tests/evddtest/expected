@@ -325,6 +325,7 @@ PASS: zero edge: makenode_raw drops the child too
 PASS: zero edge: two zero edges reduce to FALSE
 PASS: zero edge: evdd_normalize agrees
 PASS: zero edge: normalizing a zero-weight root gives FALSE
+PASS: zero edge: a root product that rounds to zero gives FALSE
 
 == evdd_normalize ==
 PASS: normalize: evdd_init
@@ -447,5 +448,5 @@ PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
 ----------------------------------------
-passed=333 failed=0
+passed=334 failed=0
 All tests passed.
