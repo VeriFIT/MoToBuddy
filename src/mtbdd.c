@@ -476,9 +476,13 @@ mtbdd_terminal_type mtbdd_get_terminal_type(BDD terminal) {
 
 
 /* Set by the apply recursions when two terminals of different CUSTOM types
- * meet. The operation is not called, nothing computed from that point is
- * cached, and the recursion unwinds; the entry point then reports
- * BDD_TERMTYPE once and returns bddfalse. */
+ * meet. From then on the recursion only unwinds: it visits no further pair,
+ * builds no node, and caches nothing. The entry point clears the flag,
+ * reports BDD_TERMTYPE once, and returns bddfalse.
+ *
+ * No callback runs while the flag is set, so an apply started from an
+ * operation, a GC hook, or the error handler always finds it clear and
+ * cannot hide a mismatch of the apply around it. */
 static int mtbdd_apply_mismatch = 0;
 static mtbdd_terminal_type mtbdd_apply_mismatch_l, mtbdd_apply_mismatch_r;
 
@@ -508,6 +512,17 @@ static BDD mtbdd_apply_finish(BDD res, const char *who)
    return bddfalse;
 }
 
+/* Node of an apply result, or bddfalse when unwinding from a mismatch. */
+static BDD mtbdd_apply_node(int level, BDD low, BDD high)
+{
+   if (mtbdd_apply_mismatch)
+      return bddfalse;
+   return bdd_makenode(level, low, high);
+}
+
+static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*));
+static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t param);
+
 BDD mtbdd_apply(BDD l, BDD r, void*(*op)(void*, void*)){
    CHECKa(l, bddfalse);
    CHECKa(r, bddfalse);
@@ -517,16 +532,18 @@ BDD mtbdd_apply(BDD l, BDD r, void*(*op)(void*, void*)){
       bdd_error(BDD_OP);
       return bddfalse;
    }
-   mtbdd_apply_mismatch = 0;
    BDD res = mtbdd_apply_rec(l,r,op);
 
    return mtbdd_apply_finish(res, "mtbdd_apply");
 }
 
-BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
+static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
 
     BddCacheData *entry;
     BDD res;
+
+    if (mtbdd_apply_mismatch)
+        return bddfalse;
 
     entry = BddCache_lookup(&mtbdd_cache_apply, HASH3(l,r,(int)(size_t)op)); // hash is calculated from ID of left, right BDD nodes and casted address of the operation
     if( BddCache_is_valid(&mtbdd_cache_apply, entry)
@@ -557,17 +574,17 @@ BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
       if(LEVEL(l) == LEVEL(r)){
          PUSHREF(mtbdd_apply_rec(LOW(l), LOW(r), op));
          PUSHREF(mtbdd_apply_rec(HIGH(l), HIGH(r), op));
-         res = bdd_makenode(LEVEL(l), READREF(2), READREF(1));
+         res = mtbdd_apply_node(LEVEL(l), READREF(2), READREF(1));
       }
       else if(LEVEL(l) < LEVEL(r)){
             PUSHREF(mtbdd_apply_rec(LOW(l), r, op));
             PUSHREF(mtbdd_apply_rec(HIGH(l), r, op));
-            res = bdd_makenode(LEVEL(l), READREF(2), READREF(1));
+            res = mtbdd_apply_node(LEVEL(l), READREF(2), READREF(1));
       }
       else{
             PUSHREF(mtbdd_apply_rec(l, LOW(r), op));
             PUSHREF(mtbdd_apply_rec(l, HIGH(r), op));
-            res = bdd_makenode(LEVEL(r), READREF(2), READREF(1));
+            res = mtbdd_apply_node(LEVEL(r), READREF(2), READREF(1));
       }
 
       POPREF(2);
@@ -597,16 +614,18 @@ BDD mtbdd_apply_param(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t par
       bdd_error(BDD_OP);
       return bddfalse;
    }
-   mtbdd_apply_mismatch = 0;
    BDD res = mtbdd_apply_param_rec(l,r,op,param);
 
    return mtbdd_apply_finish(res, "mtbdd_apply_param");
 }
 
-BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t param) {
+static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t param) {
 
     BddCacheData *entry;
     BDD res;
+
+    if (mtbdd_apply_mismatch)
+        return bddfalse;
 
     entry = BddCache_lookup(&mtbdd_cache_apply,
        HASH5(l, r, (int)(size_t)op, CACHE_SIZE_T_LO(param), CACHE_SIZE_T_HI(param)));
@@ -639,17 +658,17 @@ BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t
       if(LEVEL(l) == LEVEL(r)){
          PUSHREF(mtbdd_apply_param_rec(LOW(l), LOW(r), op, param));
          PUSHREF(mtbdd_apply_param_rec(HIGH(l), HIGH(r), op, param));
-         res = bdd_makenode(LEVEL(l), READREF(2), READREF(1));
+         res = mtbdd_apply_node(LEVEL(l), READREF(2), READREF(1));
       }
       else if(LEVEL(l) < LEVEL(r)){
             PUSHREF(mtbdd_apply_param_rec(LOW(l), r, op, param));
             PUSHREF(mtbdd_apply_param_rec(HIGH(l), r, op, param));
-            res = bdd_makenode(LEVEL(l), READREF(2), READREF(1));
+            res = mtbdd_apply_node(LEVEL(l), READREF(2), READREF(1));
       }
       else{
             PUSHREF(mtbdd_apply_param_rec(l, LOW(r), op, param));
             PUSHREF(mtbdd_apply_param_rec(l, HIGH(r), op, param));
-            res = bdd_makenode(LEVEL(r), READREF(2), READREF(1));
+            res = mtbdd_apply_node(LEVEL(r), READREF(2), READREF(1));
       }
 
       POPREF(2);

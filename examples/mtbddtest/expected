@@ -166,6 +166,13 @@ PASS: several mismatching pairs are reported once
 PASS: apply on one type works after a mismatch was reported
 PASS: a constant terminal mixes with a typed leaf without error
 
+== apply stops at the first type mismatch ==
+PASS: apply does not walk the rest of the diagram
+PASS: apply_param does not walk the rest of the diagram
+PASS: an apply inside the operation cannot hide a mismatch
+PASS: an apply_param inside the operation cannot hide a mismatch
+PASS: a mismatch inside the operation does not fail the outer apply
+
 == differential: combinators ==
 PASS: traverse_to with descent LR swaps the target level (40 cases)
 PASS: traverse_to with descent LR rewrites the LOW and HIGH child (40 cases)
@@ -223,5 +230,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=154 failed=0 xfailed=0
+passed=159 failed=0 xfailed=0
 All tests passed.
