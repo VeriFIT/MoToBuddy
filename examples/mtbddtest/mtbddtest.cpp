@@ -2064,6 +2064,86 @@ static void test_apply_type_mismatch() {
     teardown();
 }
 
+/* Adds, but runs a whole apply of its own first. */
+static BDD g_nested_l, g_nested_r;
+static void *op_add_nested(void *l, void *r) {
+    ++g_counted_calls;
+    mtbdd_apply(g_nested_l, g_nested_r, op_add);
+    return op_add(l, r);
+}
+static void *op_add_param_nested(void *l, void *r, size_t p) {
+    ++g_counted_calls;
+    mtbdd_apply_param(g_nested_l, g_nested_r, op_add_param, p);
+    return op_add_param(l, r, p);
+}
+
+/* The first mismatch ends the whole apply: the rest of the diagram is not
+ * walked, so the operation cannot run, start another apply, and lose it. */
+static void test_apply_mismatch_stops() {
+    printf("\n== apply stops at the first type mismatch ==\n");
+    const int levels = 20;
+    Fixture f = setup_custom(levels + 1);
+    bdd_error_hook(record_termtype_error);
+
+    BDD i0 = bdd_addref(make_int_leaf(f, 0));
+    BDD i1 = bdd_addref(make_int_leaf(f, 1));
+    BDD i2 = bdd_addref(make_int_leaf(f, 2));
+    BDD s = bdd_addref(mtbdd_maketerminal(dup_str("x"), f.str_type));
+
+    /* a and b share their children, so there are 2 nodes per level but
+     * 2^levels paths. */
+    BDD a = bdd_addref(i1), b = bdd_addref(i2);
+    for (int i = levels; i >= 1; --i) {
+        BDD na = bdd_addref(bdd_makenode(i, a, b));
+        BDD nb = bdd_addref(bdd_makenode(i, b, a));
+        bdd_delref(a);
+        bdd_delref(b);
+        a = na;
+        b = nb;
+    }
+    BDD l = bdd_addref(bdd_makenode(0, i1, a));
+    BDD r = bdd_addref(bdd_makenode(0, s, i0));
+
+    reset_termtype();
+    EXPECT(mtbdd_apply(l, r, op_add_counted) == 0 && g_termtype_errors == 1 &&
+               g_counted_calls == 0,
+           "apply does not walk the rest of the diagram");
+    reset_termtype();
+    EXPECT(mtbdd_apply_param(l, r, op_add_param_counted, 1) == 0 &&
+               g_termtype_errors == 1 && g_counted_calls == 0,
+           "apply_param does not walk the rest of the diagram");
+
+    /* The low pair clashes; the high pair would start a valid apply. */
+    BDD nl = bdd_addref(bdd_makenode(0, i1, i2));
+    BDD nr = bdd_addref(bdd_makenode(0, s, i1));
+    g_nested_l = i1;
+    g_nested_r = i2;
+    reset_termtype();
+    BDD n1 = mtbdd_apply(nl, nr, op_add_nested);
+    BDD n2 = mtbdd_apply(nl, nr, op_add_nested);
+    EXPECT(n1 == 0 && n2 == 0 && g_termtype_errors == 2,
+           "an apply inside the operation cannot hide a mismatch");
+    reset_termtype();
+    n1 = mtbdd_apply_param(nl, nr, op_add_param_nested, 1);
+    n2 = mtbdd_apply_param(nl, nr, op_add_param_nested, 1);
+    EXPECT(n1 == 0 && n2 == 0 && g_termtype_errors == 2,
+           "an apply_param inside the operation cannot hide a mismatch");
+
+    /* The other way round: the inner apply fails, the outer one is valid. */
+    g_nested_r = s;
+    reset_termtype();
+    BDD ok = bdd_addref(mtbdd_apply(nl, i0, op_add_nested));
+    EXPECT(g_termtype_errors == 2 && g_counted_calls == 2 && !ISCONST(ok) &&
+               leaf_int(LOW(ok)) == 1 && leaf_int(HIGH(ok)) == 2,
+           "a mismatch inside the operation does not fail the outer apply");
+
+    BDD refs[] = {ok, nr, nl, r, l, a, b, s, i2, i1, i0};
+    for (BDD n : refs)
+        bdd_delref(n);
+    bdd_error_hook(bdd_default_errhandler);
+    teardown();
+}
+
 int main() {
     printf("MoToBuddy MTBDD test suite\n");
 
@@ -2084,6 +2164,7 @@ int main() {
     test_differential();
     test_mtbdd_argument_checks();
     test_apply_type_mismatch();
+    test_apply_mismatch_stops();
     test_combinator_differential();
     test_combinator_one_sided_reduced();
     test_opid_intern_str();
