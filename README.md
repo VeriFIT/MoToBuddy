@@ -128,7 +128,7 @@ while (circuit.has_next()) {
 }
 ```
 
-Results of extension ops are cached. Each op id includes a stamp of the registry, which changes whenever `node_ops` or `binary_ops` is accessed non-const, so ops built before and after a change to the registry never share cached results. `parse()` and `load()` also give each file fresh stamps, so ops of different files never share cached results. Within one file, a factory must return ops that compute the same function whenever it gets equal JSON.
+Results of extension ops are cached. Each op id includes a stamp of the registry, which changes whenever `node_ops` or `binary_ops` is accessed non-const, so ops built before and after a change to the registry never share cached results. A copy of a registry gets fresh stamps, and `parse()` and `load()` work on a copy, so ops of different files never share cached results. Within one file, a factory must return ops that compute the same function whenever it gets equal JSON.
 
 `next()` emits `GROUP_BEGIN` / `GROUP_END` / `OP` events preserving group structure. `next_unrolled()` suppresses group events and folds all repeat counts into each `OP`'s `op_repeat`. Call `reset()` before switching between the two.
 

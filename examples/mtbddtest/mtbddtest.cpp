@@ -1551,15 +1551,27 @@ static void test_extension_registry_ids() {
                is_pair(xg2, 3, 2) && is_pair(xg3, 2, 1),
            "changing a registry in place takes effect for ops built afterwards");
 
-    /* Reading a registry, or copying it, keeps its stamp, so ops built
-     * from an unchanged registry or its copy share op ids. */
+    /* Reading a registry keeps its stamp, so ops built from an unchanged
+     * registry share op ids. */
     const mosf::ExtensionRegistry &rg_const = rg;
     bool found = rg_const.node_ops.count("myop") == 1 &&
                  rg_const.node_ops.find("myop") != rg_const.node_ops.end();
-    mosf::ExtensionRegistry rg_copy = rg;
-    EXPECT(found && parse_node_op(node_j, {}, {}, rg).id == g3.id &&
-               parse_node_op(node_j, {}, {}, rg_copy).id == g3.id,
-           "an unchanged registry and its copies share op ids");
+    EXPECT(found && parse_node_op(node_j, {}, {}, rg).id == g3.id,
+           "reading a registry keeps its op ids");
+
+    /* A copy gets its own stamps: the original may still change through a
+     * reference taken before the copy, which no stamp records. */
+    mosf::ExtensionRegistry ra2;
+    auto &slot_a = ra2.node_ops["myop"];
+    slot_a = swap_op;
+    mosf::ExtensionRegistry rb2 = ra2;
+    Op p = parse_node_op(node_j, {}, {}, rb2);
+    BDD xp = bdd_addref(p(x));
+    slot_a = low3_op;
+    Op q = parse_node_op(node_j, {}, {}, ra2);
+    BDD xq = bdd_addref(q(x));
+    EXPECT(p.id != q.id && is_pair(xp, 2, 1) && is_pair(xq, 3, 2),
+           "a registry and its copy never share cached results");
 
     /* Each parsed file gets fresh stamps, so a factory changed in a way no
      * stamp records (here through a reference taken before both parses) is
@@ -1576,7 +1588,7 @@ static void test_extension_registry_ids() {
     EXPECT(is_pair(xh1, 2, 1) && is_pair(xh2, 3, 2) && h2.id != g3.id,
            "two parsed files never share cached results");
 
-    BDD refs[] = {xh2, xh1, xg3, xg2, xg1, x2, x1, xd, xc, xb, xa, x, i3, i2, i1};
+    BDD refs[] = {xq, xp, xh2, xh1, xg3, xg2, xg1, x2, x1, xd, xc, xb, xa, x, i3, i2, i1};
     for (BDD n : refs)
         bdd_delref(n);
     teardown();
