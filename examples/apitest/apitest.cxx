@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -22,6 +23,13 @@
 #include "bdd.h"
 #include "fdd.h"
 #include "bvec.h"
+
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 /* ------------------------------------------------------------------------=
  * Harness
@@ -1177,6 +1185,811 @@ static void test_sessions() {
 }
 
 /* ------------------------------------------------------------------------=
+ * Helpers for the tests below: run code with stdout redirected to a
+ * temporary file and return what it printed. Several BuDDy functions only
+ * print to stdout (bdd_printall, verbose reordering, ...), and the
+ * reordering statistics include timings, so they must not reach `result`.
+ * ---------------------------------------------------------------------= */
+
+static std::string capture_stdout(const std::function<void()> &fn) {
+    fflush(stdout);
+    int saved = dup(1);
+    FILE *tmp = tmpfile();
+    dup2(fileno(tmp), 1);
+    fn();
+    fflush(stdout);
+    dup2(saved, 1);
+    close(saved);
+    std::string s = slurp(tmp);
+    fclose(tmp);
+    return s;
+}
+
+static size_t count_of(const std::string &s, const char *needle) {
+    size_t n = 0;
+    for (size_t pos = s.find(needle); pos != std::string::npos; pos = s.find(needle, pos + 1))
+        ++n;
+    return n;
+}
+
+/* ------------------------------------------------------------------------=
+ * Calls made while no session is running must report BDD_RUNNING instead
+ * of touching freed tables.
+ * ---------------------------------------------------------------------= */
+
+static void test_not_running() {
+    printf("\n== not running ==\n");
+    EXPECT(!bdd_isrunning(), "no session is running");
+    bdd_error_hook(record_error);
+
+    int dom[1] = {4};
+    EXPECT(fdd_extdomain(dom, 1) == BDD_RUNNING, "fdd_extdomain without a session");
+    EXPECT(fdd_overlapdomain(0, 0) == BDD_RUNNING, "fdd_overlapdomain without a session");
+    EXPECT(fdd_domainnum() == BDD_RUNNING, "fdd_domainnum without a session");
+    EXPECT(fdd_domainsize(0) == BDD_RUNNING, "fdd_domainsize without a session");
+    EXPECT(fdd_varnum(0) == BDD_RUNNING, "fdd_varnum without a session");
+    g_last_error = 0;
+    EXPECT(fdd_vars(0) == NULL && g_last_error == BDD_RUNNING, "fdd_vars without a session");
+    g_last_error = 0;
+    EXPECT(fdd_ithvar(0, 0) == bddfalse && g_last_error == BDD_RUNNING, "fdd_ithvar without a session");
+    g_last_error = 0;
+    EXPECT(fdd_ithset(0) == bddfalse && g_last_error == BDD_RUNNING, "fdd_ithset without a session");
+    g_last_error = 0;
+    EXPECT(fdd_domain(0) == bddfalse && g_last_error == BDD_RUNNING, "fdd_domain without a session");
+    g_last_error = 0;
+    EXPECT(fdd_equals(0, 0) == bddfalse && g_last_error == BDD_RUNNING, "fdd_equals without a session");
+    int set[1] = {0};
+    g_last_error = 0;
+    EXPECT(fdd_makeset(set, 1) == bddfalse && g_last_error == BDD_RUNNING, "fdd_makeset without a session");
+    int *v = NULL, n = 0;
+    EXPECT(fdd_scanset(bddtrue, v, n) == BDD_RUNNING, "fdd_scanset without a session");
+    EXPECT(fdd_intaddvarblock(0, 0, BDD_REORDER_FREE) == BDD_RUNNING, "fdd_intaddvarblock without a session");
+    EXPECT(fdd_setpair(NULL, 0, 0) == BDD_RUNNING, "fdd_setpair without a session");
+    EXPECT(fdd_setpairs(NULL, set, set, 1) == BDD_RUNNING, "fdd_setpairs without a session");
+    FILE *tmp = tmpfile();
+    g_last_error = 0;
+    fdd_fprintset(tmp, bddtrue);
+    EXPECT(g_last_error == BDD_RUNNING && slurp(tmp).empty(), "fdd_fprintset without a session prints nothing");
+    fclose(tmp);
+    bdd_error_hook(NULL);
+}
+
+/* ------------------------------------------------------------------------=
+ * Kernel argument checks, the node limit and the default error handler
+ * ---------------------------------------------------------------------= */
+
+static bdd equality(int n, int xoff, int yoff, bool negate_y) {
+    bdd e = bddtrue;
+    for (int i = 0; i < n; ++i) {
+        bdd y = negate_y ? bdd_nithvar(yoff + i) : bdd_ithvar(yoff + i);
+        e &= bdd_biimp(bdd_ithvar(xoff + i), y);
+    }
+    return e;
+}
+
+static void test_kernel_limits() {
+    printf("\n== kernel limits ==\n");
+    bdd_init(1000, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(20);
+
+    g_last_error = 0;
+    EXPECT(bdd_init(1000, 100) == BDD_RUNNING && g_last_error == BDD_RUNNING, "bdd_init twice is BDD_RUNNING");
+    g_last_error = 0;
+    bdd_setvarnum(0);
+    EXPECT(g_last_error == BDD_RANGE && bdd_varnum() == 20, "setvarnum(0) is BDD_RANGE");
+    EXPECT(bdd_setvarnum(20) == 0 && bdd_varnum() == 20, "setvarnum to the current count is a no-op");
+    EXPECT(bdd_extvarnum(-1) == BDD_RANGE, "extvarnum(-1) is BDD_RANGE");
+    EXPECT(bdd_setmaxincrease(-1) == BDD_SIZE, "setmaxincrease(-1) is BDD_SIZE");
+
+    /* Node accessors on a terminal report BDD_ILLBDD. They also print a
+     * debug word on stdout, which is captured to keep the output stable. */
+    int var_res = 0;
+    BDD low_res = 0, high_res = 0;
+    capture_stdout([&] {
+        var_res = bdd_var(bddtrue);
+        low_res = bdd_low(1);
+        high_res = bdd_high(0);
+    });
+    EXPECT(var_res == BDD_ILLBDD && low_res == BDD_ILLBDD && high_res == BDD_ILLBDD,
+           "bdd_var, bdd_low and bdd_high of a terminal are BDD_ILLBDD");
+
+    /* The C entry points for implication and bi-implication. */
+    bdd a = bdd_ithvar(0), b = bdd_ithvar(1);
+    EXPECT(bdd_imp(a.id(), b.id()) == (a >> b).id(), "C bdd_imp");
+    EXPECT(bdd_biimp(a.id(), b.id()) == (!(a ^ b)).id(), "C bdd_biimp");
+
+    /* A node limit: the table grows up to the limit and then the
+     * operation fails with BDD_NODENUM instead of growing further. */
+    EXPECT(bdd_setmaxnodenum(1499) == 0, "setmaxnodenum(1499), a prime as table sizes are");
+    g_last_error = 0;
+    {
+        bdd big = equality(10, 0, 10, false);
+        EXPECT(g_last_error == BDD_NODENUM, "exceeding the node limit is BDD_NODENUM");
+        EXPECT(bdd_getallocnum() == 1499, "the table grew up to the limit and no further");
+    }
+    bdd_clear_error();
+    EXPECT(bdd_setmaxnodenum(0) == 1499, "lifting the node limit");
+    {
+        bdd big = equality(10, 0, 10, false);
+        EXPECT(bdd_satcount(big) == 1024.0, "after clear_error the same function builds");
+        /* Sifting respects a node limit when one is set. */
+        EXPECT(bdd_setmaxnodenum(1000000) == 0, "a generous node limit");
+        bdd_varblockall();
+        bdd_reorder(BDD_REORDER_SIFT);
+        EXPECT(bdd_satcount(big) == 1024.0 && bdd_nodecount(big) == 30,
+               "sifting under a node limit finds the interleaved order");
+        bdd_setmaxnodenum(0);
+    }
+    bdd_done();
+
+    /* A node limit that is already reached while creating the variables. */
+    bdd_init(100, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setmaxnodenum(bdd_getallocnum() + 1);
+    g_last_error = 0;
+    EXPECT(bdd_setvarnum(100) == BDD_NODENUM && bdd_varnum() == 0,
+           "setvarnum beyond the node limit fails and keeps the old count");
+    bdd_clear_error();
+    bdd_setmaxnodenum(0);
+    EXPECT(bdd_setvarnum(100) == 0 && bdd_varnum() == 100, "setvarnum succeeds once the limit is lifted");
+    EXPECT(bdd_reorder_gain() == 0, "reorder_gain before any reordering is 0");
+    bdd_done();
+
+#if !defined(_WIN32)
+    /* The default error handler prints the message and exits with the
+     * error number; run it in a child process. */
+    int pipefd[2];
+    if (pipe(pipefd) == 0) {
+        fflush(stdout);
+        fflush(stderr);
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(pipefd[0]);
+            dup2(pipefd[1], 2);
+            bdd_default_errhandler(BDD_VAR);
+            _exit(99);
+        }
+        close(pipefd[1]);
+        std::string err;
+        char buf[256];
+        ssize_t k;
+        while ((k = read(pipefd[0], buf, sizeof buf)) > 0)
+            err.append(buf, (size_t)k);
+        close(pipefd[0]);
+        int status = 0;
+        waitpid(pid, &status, 0);
+        EXPECT(WIFEXITED(status) && WEXITSTATUS(status) == -BDD_VAR,
+               "default error handler exits with the error number");
+        /* Compare only the start: a coverage build appends its own
+         * messages when the child writes its profile at exit. */
+        std::string msg = std::string("BD error: ") + bdd_errstring(BDD_VAR) + "\n";
+        EXPECT(err.compare(0, msg.size(), msg) == 0, "default error handler prints the message on stderr");
+    }
+#endif
+}
+
+/* ------------------------------------------------------------------------=
+ * Automatic reordering that interrupts an operation: when the node table
+ * runs full, bdd_makenode longjmps out, the variables are reordered and
+ * the operation is restarted with reordering disabled. Each operator has
+ * its own restart code, so each one is run in a fresh session that is
+ * set up to fill the table during that operator.
+ *
+ * Variables: x_i = i, y_i = n+i, z_i = 2n+i, w = 3n. The operand
+ * f = AND_i (x_i <-> (y_i xor w)) is exponential in the initial order,
+ * and every operator below produces an equally large new BDD from it.
+ * ---------------------------------------------------------------------= */
+
+static const int RN = 10;
+static int rx(int i) { return i; }
+static int ry(int i) { return RN + i; }
+static int rz(int i) { return 2 * RN + i; }
+static const int RW = 3 * RN;
+
+static bdd retry_eq(int (*right)(int), int flip) {
+    /* AND_i (x_i <-> (right_i xor flip)), flip = -1 means "xor w" */
+    bdd e = bddtrue;
+    for (int i = 0; i < RN; ++i) {
+        bdd r = bdd_ithvar(right(i));
+        if (flip == 1)
+            r = !r;
+        else if (flip == -1)
+            r = r ^ bdd_ithvar(RW);
+        e &= bdd_biimp(bdd_ithvar(rx(i)), r);
+    }
+    return e;
+}
+
+static void retry_case(const char *name, bool negate, const std::function<bdd(const bdd &)> &op,
+                       const std::function<bdd(const bdd &)> &reference) {
+    bdd_init(1000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setminfreenodes(0); /* grow only when the table is completely full */
+    bdd_setmaxincrease(200);
+    bdd_setvarnum(3 * RN + 1);
+    bdd_varblockall();
+    bdd_autoreorder(BDD_REORDER_SIFT);
+    bdd_reorder_hook(reorder_hook);
+    bdd_disable_reorder();
+    /* Negating f leaves the table half empty; keeping both alive fills it
+     * again. */
+    bdd base = retry_eq(ry, -1);
+    bdd f = negate ? !base : base;
+    bdd_gbc();
+
+    bdd_enable_reorder();
+    g_reorder_hook_calls = 0;
+    g_last_error = 0;
+    bdd r = op(f);
+    bdd_disable_reorder();
+    int hooks = g_reorder_hook_calls;
+    bdd expected = reference(f);
+
+    char msg[128];
+    snprintf(msg, sizeof msg, "%s restarted after an automatic reordering", name);
+    EXPECT(hooks >= 2 && g_last_error == 0, msg);
+    snprintf(msg, sizeof msg, "%s gives the right result after the restart", name);
+    EXPECT(r == expected, msg);
+    bdd_done();
+}
+
+static void test_reorder_restart() {
+    printf("\n== operations restarted by automatic reordering ==\n");
+    auto E = [] { return retry_eq(ry, 0); };   /* x_i <-> y_i */
+    auto Ep = [] { return retry_eq(ry, 1); };  /* x_i <-> !y_i */
+    auto z0 = [] { return bdd_ithvar(rz(0)); };
+
+    retry_case("restrict", false, [](const bdd &f) { return bdd_restrict(f, bdd_ithvar(RW)); },
+               [&](const bdd &) { return Ep(); });
+    retry_case("constrain", false, [](const bdd &f) { return bdd_constrain(f, bdd_ithvar(RW)); },
+               [&](const bdd &) { return Ep(); });
+    retry_case("simplify", false, [](const bdd &f) { return bdd_simplify(f, bdd_ithvar(RW)); },
+               [&](const bdd &) { return Ep(); });
+    retry_case("compose", false, [](const bdd &f) { return bdd_compose(f, bddfalse, RW); },
+               [&](const bdd &) { return E(); });
+    retry_case("veccompose", false,
+               [](const bdd &f) {
+                   bddPair *p = bdd_newpair();
+                   bdd_setbddpair(p, RW, bddfalse);
+                   bdd r = bdd_veccompose(f, p);
+                   bdd_freepair(p);
+                   return r;
+               },
+               [&](const bdd &) { return E(); });
+    retry_case("replace", false,
+               [](const bdd &f) {
+                   bddPair *p = bdd_newpair();
+                   for (int i = 0; i < RN; ++i)
+                       bdd_setpair(p, ry(i), rz(i));
+                   bdd r = bdd_replace(f, p);
+                   bdd_freepair(p);
+                   return r;
+               },
+               [](const bdd &) { return retry_eq(rz, -1); });
+    retry_case("exist", false, [](const bdd &f) { return bdd_exist(f, bdd_ithvar(RW)); },
+               [&](const bdd &) { return E() | Ep(); });
+    retry_case("forall", true, [](const bdd &nf) { return bdd_forall(nf, bdd_ithvar(RW)); },
+               [&](const bdd &) { return !(E() | Ep()); });
+    retry_case("unique", false, [](const bdd &f) { return bdd_unique(f, bdd_ithvar(RW)); },
+               [&](const bdd &) { return E() ^ Ep(); });
+    retry_case("appex", false, [&](const bdd &f) { return bdd_appex(f, z0(), bddop_and, bdd_ithvar(RW)); },
+               [&](const bdd &) { return (E() | Ep()) & z0(); });
+    retry_case("appall", true, [&](const bdd &nf) { return bdd_appall(nf, bdd_nithvar(rz(0)), bddop_or, bdd_ithvar(RW)); },
+               [&](const bdd &) { return !((E() | Ep()) & z0()); });
+    retry_case("appuni", false, [&](const bdd &f) { return bdd_appuni(f, z0(), bddop_and, bdd_ithvar(RW)); },
+               [&](const bdd &) { return (E() ^ Ep()) & z0(); });
+
+    /* The default reorder handler reports an automatic reordering when
+     * verbose output is on. */
+    bool ok = false;
+    std::string out = capture_stdout([&] {
+        bdd_init(1000, 1000);
+        bdd_gbc_hook(NULL);
+        bdd_error_hook(record_error);
+        bdd_setminfreenodes(0);
+        bdd_setmaxincrease(200);
+        bdd_setvarnum(3 * RN + 1);
+        bdd_varblockall();
+        bdd_autoreorder(BDD_REORDER_SIFT);
+        bdd_reorder_verbose(1);
+        bdd_disable_reorder();
+        bdd f = retry_eq(ry, -1);
+        bdd_gbc();
+        bdd_enable_reorder();
+        bdd r = bdd_restrict(f, bdd_nithvar(RW));
+        bdd_disable_reorder();
+        ok = r == E();
+        bdd_done();
+    });
+    EXPECT(ok, "restrict under the default reorder handler");
+    EXPECT(contains(out, "Start reordering") && contains(out, "End reordering. Went from"),
+           "default reorder handler reports start and end");
+}
+
+/* ------------------------------------------------------------------------=
+ * Reordering: argument checks, blocks in a non-identity order, verbose
+ * output of every method
+ * ---------------------------------------------------------------------= */
+
+static void test_reorder_extras() {
+    printf("\n== reordering extras ==\n");
+    bdd_init(10000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_reorder_verbose(0);
+    const int n = 12;
+    bdd_setvarnum(n);
+    bdd f = bddfalse;
+    for (int i = 0; i < 6; ++i)
+        f |= bdd_ithvar(i) & bdd_ithvar(i + 6);
+    const double count = bdd_satcount(f);
+
+    EXPECT(bdd_reorder_probe(NULL) == (bddsizehandler)bdd_getnodenum,
+           "reorder_probe(NULL) returns the current probe without changing it");
+    EXPECT(bdd_var2level(-1) == BDD_VAR && bdd_var2level(n) == BDD_VAR, "var2level out of range is BDD_VAR");
+    EXPECT(bdd_level2var(-1) == BDD_VAR && bdd_level2var(n) == BDD_VAR, "level2var out of range is BDD_VAR");
+    EXPECT(bdd_swapvar(3, 3) == 0 && bdd_var2level(3) == 3, "swapping a variable with itself is a no-op");
+
+    /* A block spans the range of its variable numbers, which must sit on
+     * adjacent levels. */
+    bdd_swapvar(4, 9);
+    EXPECT(bdd_addvarblock(bdd_ithvar(3) & bdd_ithvar(5), BDD_REORDER_FREE) == BDD_VARBLK,
+           "addvarblock over variables that are not adjacent in the order is BDD_VARBLK");
+    bdd_swapvar(4, 9);
+
+    /* Blocks added while the order is reversed: the variables of a block
+     * are then found bottom-up. */
+    int order[n];
+    for (int i = 0; i < n; ++i)
+        order[i] = n - 1 - i;
+    bdd_setvarorder(order);
+    int *sv = NULL, sn = 0;
+    bdd_scanset(bdd_ithvar(0) & bdd_ithvar(1) & bdd_ithvar(2), sv, sn);
+    EXPECT(sn == 3 && sv[0] == 2 && sv[2] == 0, "scanset lists variables in level order");
+    free(sv);
+    int b012 = bdd_addvarblock(bdd_ithvar(0) & bdd_ithvar(1) & bdd_ithvar(2), BDD_REORDER_FREE);
+    EXPECT(b012 >= 0, "addvarblock with the variables in reverse order");
+    g_last_error = 0;
+    EXPECT(bdd_addvarblock(bddtrue, BDD_REORDER_FREE) == BDD_VARBLK, "addvarblock of the empty set is BDD_VARBLK");
+    /* The CHECK macro also prints a debug word on stdout. */
+    int illres = 0;
+    capture_stdout([&] { illres = bdd_addvarblock(999999, BDD_REORDER_FREE); });
+    EXPECT(illres == BDD_ILLBDD, "addvarblock of an invalid BDD is BDD_ILLBDD");
+    EXPECT(bdd_addvarblock(bdd_ithvar(2) & bdd_ithvar(3), BDD_REORDER_FREE) == BDD_VARBLK,
+           "addvarblock overlapping a block is BDD_VARBLK");
+    EXPECT(bdd_intaddvarblock(-1, 2, BDD_REORDER_FREE) == BDD_VAR, "intaddvarblock with a bad variable is BDD_VAR");
+    EXPECT(bdd_intaddvarblock(3, 4, BDD_REORDER_FREE) >= 0, "block 3..4");
+    EXPECT(bdd_intaddvarblock(6, 7, BDD_REORDER_FREE) >= 0, "block 6..7");
+    EXPECT(bdd_intaddvarblock(0, 3, BDD_REORDER_FREE) == BDD_VARBLK, "block 0..3 cuts block 3..4: BDD_VARBLK");
+    EXPECT(bdd_intaddvarblock(0, 4, BDD_REORDER_FREE) >= 0, "block 0..4 encloses two blocks that have a successor");
+    EXPECT(bdd_intaddvarblock(5, 5, BDD_REORDER_FREE) >= 0 && bdd_intaddvarblock(8, 11, BDD_REORDER_FREE) >= 0,
+           "blocks 5 and 8..11");
+    EXPECT(bdd_swapvar(0, 1) == BDD_VARBLK, "swapvar with blocks is BDD_VARBLK");
+    g_last_error = 0;
+    bdd_setvarorder(order);
+    EXPECT(g_last_error == BDD_VARBLK, "setvarorder with blocks is BDD_VARBLK");
+
+    bdd_blockfile_hook(block_printer);
+    FILE *tmp = tmpfile();
+    bdd_fprintorder(tmp);
+    std::string ord = slurp(tmp);
+    fclose(tmp);
+    char inner[16];
+    snprintf(inner, sizeof inner, "B%d{", b012 + 3);
+    EXPECT(contains(ord, inner) && count_of(ord, "{") == 1 && count_of(ord, "}") == 1,
+           "fprintorder names the enclosing block through the block hook");
+
+    /* Every method with verbose output, which goes to stdout. */
+    const int methods[] = {BDD_REORDER_WIN2, BDD_REORDER_WIN2ITE, BDD_REORDER_WIN3,
+                           BDD_REORDER_WIN3ITE, BDD_REORDER_SIFT, BDD_REORDER_SIFTITE,
+                           BDD_REORDER_RANDOM};
+    const char *banners[] = {"Win2 start", "Win2ite start", "Win3 start", "Win3ite start",
+                             "Sift B", "Reorder 1", "Random order"};
+    EXPECT(bdd_reorder_verbose(2) == 0, "reorder_verbose returns the old level");
+    for (int m = 0; m < 7; ++m) {
+        std::string out = capture_stdout([&] { bdd_reorder(methods[m]); });
+        char msg[96];
+        snprintf(msg, sizeof msg, "verbose reordering prints \"%s\" and keeps f", banners[m]);
+        EXPECT(contains(out, banners[m]) && bdd_satcount(f) == count, msg);
+    }
+    bdd_blockfile_hook(NULL);
+    std::string plain = capture_stdout([&] { bdd_reorder(BDD_REORDER_SIFT); });
+    EXPECT(contains(plain, "Sift 0: ") && bdd_satcount(f) == count,
+           "verbose sifting without a block hook prints block numbers");
+    bdd_reorder_verbose(0);
+
+    /* WIN3 with only two blocks falls back to a window of two. */
+    bdd_clrvarblocks();
+    for (int i = 0; i < n; ++i)
+        order[i] = i;
+    bdd_setvarorder(order);
+    EXPECT(bdd_intaddvarblock(0, 5, BDD_REORDER_FREE) >= 0 && bdd_intaddvarblock(6, 11, BDD_REORDER_FREE) >= 0,
+           "two top-level blocks");
+    bdd_reorder(BDD_REORDER_WIN3);
+    EXPECT(bdd_satcount(f) == count, "win3 with two blocks keeps f");
+    bdd_reorder(BDD_REORDER_WIN3ITE);
+    EXPECT(bdd_satcount(f) == count, "win3ite with two blocks keeps f");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * Operator argument checks and printing to stdout
+ * ---------------------------------------------------------------------= */
+
+static void test_ops_extras() {
+    printf("\n== operator and printing extras ==\n");
+    bdd_init(1000, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(4);
+    bdd a = bdd_ithvar(0), b = bdd_ithvar(1), c = bdd_ithvar(2), d = bdd_ithvar(3);
+
+    /* c & (a | b): the node for c is shared by both branches of a. */
+    bdd f = c & (a | b);
+    EXPECT(bdd_nodecount(f) == 3, "shared-node example has three nodes");
+    int *prof = bdd_varprofile(f);
+    EXPECT(prof != NULL && prof[0] == 1 && prof[1] == 1 && prof[2] == 1 && prof[3] == 0,
+           "varprofile counts a shared node once");
+    free(prof);
+
+    FILE *tmp = tmpfile();
+    bdd_fprintdot(tmp, f);
+    std::string dot = slurp(tmp);
+    fclose(tmp);
+    EXPECT(count_of(dot, "[label=") == 3 && count_of(dot, " -> ") == 6, "fprintdot prints a shared node once");
+    bdd_file_hook(var_printer);
+    tmp = tmpfile();
+    bdd_fprintdot(tmp, f);
+    dot = slurp(tmp);
+    fclose(tmp);
+    EXPECT(contains(dot, "[label=\"v2\"]"), "fprintdot uses the file hook");
+    tmp = tmpfile();
+    bdd_fprinttable(tmp, f);
+    std::string table = slurp(tmp);
+    fclose(tmp);
+    EXPECT(contains(table, "v0") && contains(table, "v2"), "fprinttable uses the file hook");
+    tmp = tmpfile();
+    bdd_fprintall(tmp);
+    std::string all = slurp(tmp);
+    fclose(tmp);
+    EXPECT(contains(all, "v3"), "fprintall uses the file hook");
+    bdd_file_hook(NULL);
+    tmp = tmpfile();
+    bdd_fprinttable(tmp, bddtrue);
+    EXPECT(slurp(tmp) == "ROOT: 1\n", "fprinttable of a constant prints only the root");
+    fclose(tmp);
+
+    tmp = tmpfile();
+    bdd_fprintall(tmp);
+    all = slurp(tmp);
+    fclose(tmp);
+    std::string out = capture_stdout([&] { bdd_printall(); });
+    EXPECT(out == all && contains(out, "["), "printall prints the same table to stdout");
+    out = capture_stdout([&] { bdd_printtable(f); });
+    EXPECT(contains(out, "ROOT: ") && count_of(out, "\n") == 4, "printtable prints the root and three nodes");
+    out = capture_stdout([&] { bdd_printdot(f); });
+    EXPECT(contains(out, "digraph G") && count_of(out, "[label=") == 3, "printdot prints to stdout");
+
+    /* C++ stream output through the stream hook in table and dot format,
+     * and the table format of a constant. */
+    bdd_strm_hook(var_strm_printer);
+    std::ostringstream ot, od, oc;
+    ot << bddtable << f;
+    od << bdddot << f;
+    oc << bddtable << bddtrue;
+    EXPECT(contains(ot.str(), "w2"), "bddtable stream format uses the stream hook");
+    EXPECT(contains(od.str(), "w2"), "bdddot stream format uses the stream hook");
+    EXPECT(oc.str() == "ROOT: 1\n", "bddtable of a constant prints only the root");
+    std::ostringstream oa;
+    oa << bddall << f;
+    EXPECT(contains(oa.str(), "w3"), "bddall stream format uses the stream hook");
+    bdd_strm_hook(NULL);
+
+    /* Argument checks. */
+    bddPair *p = bdd_newpair();
+    bdd_setpair(p, 0, 1);
+    g_last_error = 0;
+    bdd_replace(a & b, p);
+    EXPECT(g_last_error == BDD_REPLACE, "replacing a variable by one already in the BDD is BDD_REPLACE");
+    bdd_freepair(p);
+    g_last_error = 0;
+    EXPECT(bdd_compose(a, b, 99) == bddfalse && g_last_error == BDD_VAR, "compose on a bad variable is BDD_VAR");
+    g_last_error = 0;
+    EXPECT(bdd_satoneset(f, a, b) == bddfalse && g_last_error == BDD_ILLBDD,
+           "satoneset with a non-constant polarity is BDD_ILLBDD");
+    EXPECT(bdd_satcountlnset(f, bddtrue) == 0.0, "satcountlnset over the empty set is 0");
+    EXPECT(bdd_unique(f, bddtrue) == f, "unique over the empty set is the identity");
+    EXPECT(bdd_appex(a, b, bddop_and, bddtrue) == (a & b), "appex over the empty set is apply");
+    EXPECT(bdd_appall(a, b, bddop_or, bddtrue) == (a | b), "appall over the empty set is apply");
+    EXPECT(bdd_appuni(a, b, bddop_xor, bddtrue) == (a ^ b), "appuni over the empty set is apply");
+    EXPECT(bdd_appex(a, d, bddop_and, c) == (a & d), "appex over a variable that does not occur");
+
+    char badpath[] = "no_such_dir/saved.bdd";
+    char name[] = "f", type[] = "BDD";
+    g_last_error = 0;
+    EXPECT(bdd_fnsave(badpath, f.id(), name, type) == BDD_FILE && g_last_error == BDD_FILE,
+           "fnsave to an unwritable path is BDD_FILE");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * Finite domains: growing the domain table, bad domain numbers, printing
+ * sets with several values per domain
+ * ---------------------------------------------------------------------= */
+
+static void test_fdd_extras() {
+    printf("\n== fdd extras ==\n");
+    bdd_init(1000, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+
+    int d4[1] = {4};
+    EXPECT(fdd_extdomain(d4, 1) == 0, "first domain");
+    int d88[2] = {8, 8};
+    EXPECT(fdd_extdomain(d88, 2) == 1 && fdd_domainnum() == 3, "the domain table grows for two more");
+    int d2[3] = {2, 2, 2};
+    EXPECT(fdd_extdomain(d2, 3) == 3 && fdd_domainnum() == 6, "and grows again");
+    EXPECT(fdd_domainsize(5) == 2 && fdd_varnum(5) == 1, "the last domain is usable");
+
+    g_last_error = 0;
+    EXPECT(fdd_overlapdomain(0, 99) == BDD_VAR, "overlapdomain with a bad domain is BDD_VAR");
+    EXPECT(fdd_domainsize(99) == BDD_VAR && fdd_domainsize(-1) == BDD_VAR, "domainsize of a bad domain is BDD_VAR");
+    bdd x = fdd_ithvar(1, 5);
+    EXPECT(fdd_scanvar(x, 99) == BDD_VAR, "scanvar of a bad domain is BDD_VAR");
+    EXPECT(fdd_scanallvar(bddfalse) == NULL, "scanallvar of false is NULL");
+    g_last_error = 0;
+    EXPECT(fdd_ithset(99) == bddfalse && g_last_error == BDD_VAR, "ithset of a bad domain is BDD_VAR");
+    g_last_error = 0;
+    EXPECT(fdd_domain(-1) == bddfalse && g_last_error == BDD_VAR, "domain of a bad domain is BDD_VAR");
+    g_last_error = 0;
+    EXPECT(fdd_equals(1, 99) == bddfalse && g_last_error == BDD_VAR, "equals with a bad domain is BDD_VAR");
+    int badset[2] = {1, 99};
+    g_last_error = 0;
+    EXPECT(fdd_makeset(badset, 2) == bddfalse && g_last_error == BDD_VAR, "makeset with a bad domain is BDD_VAR");
+    EXPECT(fdd_intaddvarblock(2, 1, BDD_REORDER_FREE) == BDD_VARBLK, "fdd_intaddvarblock with first > last");
+    int *sv = NULL, sn = 0;
+    int illres = 0;
+    capture_stdout([&] { illres = fdd_scanset(999999, &sv, &sn); }); /* CHECK prints a debug word */
+    EXPECT(illres == BDD_ILLBDD, "fdd_scanset of an invalid BDD is BDD_ILLBDD");
+    bddPair *p = bdd_newpair();
+    EXPECT(fdd_setpair(p, 1, 99) == BDD_VAR, "fdd_setpair with a bad domain is BDD_VAR");
+    int from[2] = {1, 0}, to[2] = {2, 99};
+    EXPECT(fdd_setpairs(p, from, to, 2) == BDD_VAR, "fdd_setpairs with a bad domain is BDD_VAR");
+    int from2[2] = {1, 0}, to2[2] = {2, 1};
+    EXPECT(fdd_setpairs(p, from2, to2, 2) == BDD_VARNUM,
+           "fdd_setpairs stops at a pair of domains with different widths");
+    bdd_freepair(p);
+
+    /* Domain 1 is 3 bits wide; fixing only its lowest bit leaves four
+     * values, printed separated by slashes. */
+    bdd odd = bdd_ithvar(fdd_vars(1)[0]);
+    FILE *tmp = tmpfile();
+    fdd_fprintset(tmp, odd);
+    EXPECT(slurp(tmp) == "<1:1/3/5/7>", "fdd_fprintset lists every value of a partly fixed domain");
+    fclose(tmp);
+    tmp = tmpfile();
+    fdd_fprintset(tmp, bddtrue);
+    fdd_fprintset(tmp, bddfalse);
+    EXPECT(slurp(tmp) == "TF", "fdd_fprintset of the constants");
+    fclose(tmp);
+    std::ostringstream os;
+    os << fddset << odd;
+    EXPECT(os.str() == "<1:1/3/5/7>", "fddset stream format lists every value");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * Pairs: NULL pairs, bad variables, freeing from the end of the list,
+ * pairs that outlive a growth of the variable count
+ * ---------------------------------------------------------------------= */
+
+static void test_pairs_extras() {
+    printf("\n== pairs extras ==\n");
+    bdd_init(1000, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(4);
+    bdd a = bdd_ithvar(0), b = bdd_ithvar(1);
+
+    int vars[2] = {0, 1}, newvars[2] = {2, 3}, badvars[2] = {2, 99};
+    BDD cnew[2] = {b.id(), a.id()};
+    bdd cppnew[2] = {b, a};
+    EXPECT(bdd_setpair(NULL, 0, 1) == 0, "setpair on a NULL pair is a no-op");
+    EXPECT(bdd_setbddpair(NULL, 0, b.id()) == 0, "setbddpair on a NULL pair is a no-op");
+    EXPECT(bdd_setpairs(NULL, vars, newvars, 2) == 0, "setpairs on a NULL pair is a no-op");
+    EXPECT(bdd_setbddpairs(NULL, vars, cnew, 2) == 0, "C setbddpairs on a NULL pair is a no-op");
+    EXPECT(bdd_setbddpairs(NULL, vars, cppnew, 2) == 0, "C++ setbddpairs on a NULL pair is a no-op");
+
+    bddPair *p1 = bdd_newpair();
+    EXPECT(bdd_setpair(p1, 0, 99) == BDD_VAR, "setpair to a bad variable is BDD_VAR");
+    EXPECT(bdd_setpairs(p1, vars, badvars, 2) == BDD_VAR, "setpairs stops at a bad variable");
+    int badold[2] = {0, 99};
+    EXPECT(bdd_setbddpairs(p1, badold, cppnew, 2) == BDD_VAR, "C++ setbddpairs stops at a bad variable");
+    EXPECT(bdd_setbddpairs(p1, vars, cppnew, 2) == 0 && bdd_veccompose(a & !b, p1) == (b & !a),
+           "C++ setbddpairs swaps two variables");
+
+    /* Three pairs; free the oldest first, which sits at the end of the
+     * internal list. */
+    bddPair *p2 = bdd_newpair(), *p3 = bdd_newpair();
+    bdd_setpair(p3, 0, 3);
+    bdd_freepair(p1);
+    bdd_freepair(p2);
+    EXPECT(bdd_replace(a, p3) == bdd_ithvar(3), "the remaining pair still works");
+
+    /* Growing the variable count extends existing pairs with identity
+     * entries for the new variables. */
+    bdd_setvarnum(8);
+    EXPECT(bdd_replace(bdd_ithvar(6), p3) == bdd_ithvar(6), "new variables are mapped to themselves");
+    EXPECT(bdd_setpair(p3, 6, 7) == 0 && bdd_replace(a & bdd_ithvar(6), p3) == (bdd_ithvar(3) & bdd_ithvar(7)),
+           "new variables can be renamed");
+    bdd_freepair(p3);
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * Bit vectors: the C interface (map functions, explicit references),
+ * empty vectors and mismatched widths
+ * ---------------------------------------------------------------------= */
+
+static void test_bvec_extras() {
+    printf("\n== bvec extras ==\n");
+    bdd_init(1000, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(8);
+
+    /* The C functions are reached by parenthesising the macro names. */
+    BVEC x = (bvec_var)(4, 0, 1);
+    BVEC y = (bvec_var)(4, 4, 1);
+    BVEC z = (bvec_con)(4, 6);
+    BVEC nx = bvec_map1(x, static_cast<BDD (*)(BDD)>(bdd_not));
+    bool ok = nx.bitnum == 4;
+    for (int i = 0; i < 4; ++i)
+        ok = ok && nx.bitvec[i] == bdd_nithvar(i).id();
+    EXPECT(ok, "C bvec_map1 negates every bit");
+    BVEC xy = bvec_map2(x, y, static_cast<BDD (*)(BDD, BDD)>(bdd_and));
+    ok = xy.bitnum == 4;
+    for (int i = 0; i < 4; ++i)
+        ok = ok && xy.bitvec[i] == (bdd_ithvar(i) & bdd_ithvar(4 + i)).id();
+    EXPECT(ok, "C bvec_map2 ands bitwise");
+    BVEC sel = bvec_map3(z, x, y, static_cast<BDD (*)(BDD, BDD, BDD)>(bdd_ite));
+    ok = sel.bitnum == 4 && sel.bitvec[0] == y.bitvec[0] && sel.bitvec[1] == x.bitvec[1] &&
+         sel.bitvec[2] == x.bitvec[2] && sel.bitvec[3] == y.bitvec[3];
+    EXPECT(ok, "C bvec_map3 selects bitwise with ite");
+    BVEC short3 = (bvec_con)(3, 1);
+    g_last_error = 0;
+    EXPECT(bvec_map2(x, short3, static_cast<BDD (*)(BDD, BDD)>(bdd_and)).bitnum == 0 && g_last_error == BVEC_SIZE,
+           "C bvec_map2 with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT(bvec_map3(x, y, short3, static_cast<BDD (*)(BDD, BDD, BDD)>(bdd_ite)).bitnum == 0 &&
+               g_last_error == BVEC_SIZE,
+           "C bvec_map3 with mismatched widths is BVEC_SIZE");
+
+    /* An extra reference keeps the bits alive after one bvec_delref. */
+    BVEC same = bvec_addref(xy);
+    EXPECT(same.bitvec == xy.bitvec && same.bitnum == xy.bitnum, "bvec_addref returns the same vector");
+    bvec_delref(xy);
+    bdd_gbc();
+    EXPECT(xy.bitvec[1] == (bdd_ithvar(1) & bdd_ithvar(5)).id(), "bits survive a gbc while referenced");
+    BVEC empty = {0, NULL};
+    EXPECT(bvec_copy(empty).bitnum == 0, "copy of an empty vector is empty");
+    bvec_free(nx);
+    bvec_free(xy);
+    bvec_free(sel);
+    bvec_free(short3);
+    bvec_free(x);
+    bvec_free(y);
+    bvec_free(z);
+
+    /* Empty operands give empty results (no error). */
+    bvec e, v = bvec_var(4, 0, 1), w3 = bvec_var(3, 4, 1);
+    g_last_error = 0;
+    EXPECT((e + v).empty() && (v - e).empty() && (e * 3).empty() && (e * v).empty(),
+           "arithmetic on an empty vector is empty");
+    EXPECT((e << 1).empty() && (e >> 1).empty() && (e << v).empty() && (v >> e).empty(),
+           "shifts of or by an empty vector are empty");
+    EXPECT((e < v) == bddfalse && (e <= v) == bddfalse && (e == v) == bddfalse,
+           "comparisons with an empty vector are false");
+    EXPECT(g_last_error == 0, "empty vectors raise no error");
+
+    /* Mismatched widths and negative shifts are errors. */
+    g_last_error = 0;
+    EXPECT((v - w3).empty() && g_last_error == BVEC_SIZE, "sub with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT(bvec_ite(bdd_ithvar(7), v, w3).empty() && g_last_error == BVEC_SIZE,
+           "ite with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v < w3) == bddfalse && g_last_error == BVEC_SIZE, "lth with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    bdd lte = (v <= w3);
+    EXPECT(g_last_error == BVEC_SIZE, "lte with mismatched widths is BVEC_SIZE");
+    (void)lte;
+    bvec q, r;
+    EXPECT(bvec_div(v, w3, q, r) == BVEC_SIZE, "div with mismatched widths is BVEC_SIZE");
+    EXPECT(bvec_div(e, e, q, r) == BVEC_SIZE, "div of empty vectors is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT(bvec_shlfixed(v, -1, bddfalse).empty() && g_last_error == BVEC_SHIFT, "shlfixed by -1 is BVEC_SHIFT");
+    g_last_error = 0;
+    EXPECT(bvec_shrfixed(v, -1, bddfalse).empty() && g_last_error == BVEC_SHIFT, "shrfixed by -1 is BVEC_SHIFT");
+    g_last_error = 0;
+    EXPECT(bvec_map2(v, w3, bv_and).empty() && g_last_error == BVEC_SIZE,
+           "C++ bvec_map2 with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT(bvec_map3(v, v, w3, bv_maj).empty() && g_last_error == BVEC_SIZE,
+           "C++ bvec_map3 with mismatched widths is BVEC_SIZE");
+    EXPECT(!bvec_isconst(v) && bvec_val(v) == 0, "bvec_val of a non-constant vector is 0");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * Loading: header variants and malformed headers
+ * ---------------------------------------------------------------------= */
+
+static int load_text(const char *text, bdd &r) {
+    FILE *tmp = tmpfile();
+    fputs(text, tmp);
+    rewind(tmp);
+    g_last_error = 0;
+    int res = bdd_load(tmp, r);
+    fclose(tmp);
+    return res;
+}
+
+static void test_load_headers() {
+    printf("\n== load headers ==\n");
+    bdd_init(10000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(3);
+    bdd r;
+
+    EXPECT(load_text("junk before the start\n@BDD extra\n# a comment\n%Name g\nstray line\n"
+                     "%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[1] 0 1\n",
+                     r) == 0 &&
+               r == bdd_ithvar(1),
+           "lines before @, comments and stray lines in the header are skipped");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 0\n%Root 7\n%Ordering 0 1 2\n7[2] 1 0\n", r) == 0 &&
+               r == bdd_nithvar(2),
+           "%Nodes 0 on a non-constant BDD still loads");
+    EXPECT(load_text("@BDD\n%Name ", r) == BDD_FORMAT, "%Name without a value is BDD_FORMAT");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes ", r) == BDD_FORMAT, "%Nodes without a value is BDD_FORMAT");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root x\n", r) == BDD_FORMAT, "a bad %Root is BDD_FORMAT");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1\n", r) == BDD_FORMAT,
+           "a short %Ordering is BDD_FORMAT");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[-1] 0 1\n", r) == BDD_FORMAT,
+           "a negative variable in a node line is BDD_FORMAT");
+    EXPECT(r == bddfalse, "a load that fails in the node section leaves the root false");
+
+    /* A chain of 900 nodes listed root first: every node refers to one not
+     * yet seen, so the table of unresolved nodes has to grow. */
+    const int len = 900;
+    bdd_setvarnum(len);
+    bdd chain = bddtrue;
+    for (int i = len - 1; i >= 0; --i)
+        chain &= bdd_ithvar(i);
+    char path[] = "apitest_chain.bdd";
+    char name[] = "chain", type[] = "BDD";
+    bdd_fnsave(path, chain.id(), name, type);
+    std::vector<std::string> lines = file_lines(path);
+    size_t body = 0;
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (lines[i].rfind("%Ordering", 0) == 0)
+            body = i + 1;
+    std::reverse(lines.begin() + body, lines.end());
+    write_lines(path, lines);
+    bdd loaded;
+    g_last_error = 0;
+    bdd_fnload(path, loaded);
+    EXPECT(g_last_error == 0 && loaded == chain, "900 forward references are resolved");
+    remove(path);
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
  * Main
  * ---------------------------------------------------------------------= */
 
@@ -1195,6 +2008,15 @@ int main() {
     test_c_entry_points();
     test_statistics();
     test_sessions();
+    test_not_running();
+    test_kernel_limits();
+    test_reorder_restart();
+    test_reorder_extras();
+    test_ops_extras();
+    test_fdd_extras();
+    test_pairs_extras();
+    test_bvec_extras();
+    test_load_headers();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
