@@ -42,16 +42,17 @@ using json = nlohmann::json;
  * mtbddop.h), so the op id of an extension op names the registry contents
  * it was built from: every non-const access to node_ops or binary_ops gives
  * that map a new stamp, and ops built before and after never share cached
- * results. A plain copy keeps the stamps, since it maps every name to the
- * same factory, but parse() and load() give their copy fresh stamps: ops of
- * two parsed files never share cached results, so a factory may change
- * between files in any way (remapped, written through a reference, or with
- * different captured state). What cannot be checked: within one file, or
- * between direct calls of the parse_*_op functions, equal JSON must give ops
- * that compute the same function, so a factory must not depend on state that
- * changes in between, and a reference or iterator into a map must not be
- * written through after ops have been built from it (the stamp changes when
- * the reference is obtained).
+ * results. A copy gets fresh stamps, because either map may change later
+ * through a reference no stamp sees; parse() and load() work on a copy, so
+ * ops of two parsed files never share cached results either, and a factory
+ * may change between files in any way (remapped, written through a
+ * reference, or with different captured state). What cannot be checked:
+ * for ops built from one registry object without a change in between (one
+ * file, or direct calls of the parse_*_op functions), equal JSON must give
+ * ops that compute the same function, so a factory must not depend on state
+ * that changes in between, and a reference or iterator into a map must not
+ * be written through after ops have been built from it (the stamp changes
+ * when the reference is obtained).
  * ---------------------------------------------------------------------- */
 
 namespace detail {
@@ -64,7 +65,9 @@ inline unsigned long long next_registry_stamp() {
 
 /** Name -> factory map that records changes. It offers the usual
  *  unordered_map members; each non-const one sets a new stamp, because the
- *  caller may change the map through it. Const members keep the stamp. */
+ *  caller may change the map through it. Const members keep the stamp. A
+ *  copy gets a new stamp (as does a move, which copies), because a reference
+ *  into either map may still change it. */
 template <class Factory>
 class FactoryMap {
     using Map = std::unordered_map<std::string, Factory>;
@@ -77,6 +80,14 @@ class FactoryMap {
     }
 
 public:
+    FactoryMap() = default;
+    FactoryMap(const FactoryMap& other) : map_(other.map_) {}
+    FactoryMap& operator=(const FactoryMap& other) {
+        map_   = other.map_;
+        stamp_ = detail::next_registry_stamp();
+        return *this;
+    }
+
     using key_type       = std::string;
     using mapped_type    = Factory;
     using value_type     = typename Map::value_type;
@@ -86,9 +97,6 @@ public:
 
     /** Identifies the current contents; part of the op id of extension ops. */
     unsigned long long stamp() const { return stamp_; }
-    /** Give the map a stamp of its own, so ops built from it never share
-     *  cached results with ops built before (parse() does this). */
-    void renew_stamp() { stamp_ = detail::next_registry_stamp(); }
 
     Factory& operator[](const std::string& name) { return changed()[name]; }
     Factory& at(const std::string& name) { return changed().at(name); }
@@ -640,11 +648,7 @@ struct MOSFFile {
 MOSFFile parse(const json& j, const ExtensionRegistry& reg = {}) {
     MOSFFile f;
     f.tree = j.at("tree").get<std::string>();
-    f.reg  = reg;
-    /* Fresh stamps: this file's ops never share cached results with ops of
-     * another file, even if a factory changed in a way no stamp records. */
-    f.reg.node_ops.renew_stamp();
-    f.reg.binary_ops.renew_stamp();
+    f.reg  = reg;   /* a copy, with fresh stamps: files never share results */
     f.vars = detail::parse_vars(j);
     f.defs = detail::parse_defs(j, f.vars, f.reg);
     f.ops  = j.at("ops");
