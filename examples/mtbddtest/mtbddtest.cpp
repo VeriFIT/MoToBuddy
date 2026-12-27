@@ -1551,17 +1551,32 @@ static void test_extension_registry_ids() {
                is_pair(xg2, 3, 2) && is_pair(xg3, 2, 1),
            "changing a registry in place takes effect for ops built afterwards");
 
-    /* Reading a registry, or copying it, keeps its stamp: two files parsed
-     * with an unchanged registry share op ids, and so cached results. */
+    /* Reading a registry, or copying it, keeps its stamp, so ops built
+     * from an unchanged registry or its copy share op ids. */
     const mosf::ExtensionRegistry &rg_const = rg;
     bool found = rg_const.node_ops.count("myop") == 1 &&
                  rg_const.node_ops.find("myop") != rg_const.node_ops.end();
-    mosf::MOSFFile f3 = mosf::parse(file_j, rg);
-    mosf::MOSFFile f4 = mosf::parse(file_j, rg);
-    EXPECT(found && f3.next().op.id == g3.id && f4.next().op.id == g3.id,
+    mosf::ExtensionRegistry rg_copy = rg;
+    EXPECT(found && parse_node_op(node_j, {}, {}, rg).id == g3.id &&
+               parse_node_op(node_j, {}, {}, rg_copy).id == g3.id,
            "an unchanged registry and its copies share op ids");
 
-    BDD refs[] = {xg3, xg2, xg1, x2, x1, xd, xc, xb, xa, x, i3, i2, i1};
+    /* Each parsed file gets fresh stamps, so a factory changed in a way no
+     * stamp records (here through a reference taken before both parses) is
+     * not served the earlier file's cached result. */
+    mosf::ExtensionRegistry rh;
+    auto &slot = rh.node_ops["myop"];
+    slot = swap_op;
+    mosf::MOSFFile f3 = mosf::parse(file_j, rh);
+    BDD xh1 = bdd_addref(f3.next().op(x));
+    slot = low3_op;
+    mosf::MOSFFile f4 = mosf::parse(file_j, rh);
+    Op h2 = f4.next().op;
+    BDD xh2 = bdd_addref(h2(x));
+    EXPECT(is_pair(xh1, 2, 1) && is_pair(xh2, 3, 2) && h2.id != g3.id,
+           "two parsed files never share cached results");
+
+    BDD refs[] = {xh2, xh1, xg3, xg2, xg1, x2, x1, xd, xc, xb, xa, x, i3, i2, i1};
     for (BDD n : refs)
         bdd_delref(n);
     teardown();
