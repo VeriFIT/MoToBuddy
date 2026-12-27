@@ -354,8 +354,9 @@
 # ExtensionRegistry before calling parse() or load(). A conforming parser
 # MUST reject any "type" it does not recognise and has no handler for.
 #
-# Results of extension ops may be cached. With unchanged registry contents,
-# equal JSON objects MUST produce ops that compute the same function.
+# Results of extension ops may be cached, but never shared between two parsed
+# files. Within one file, equal JSON objects MUST produce ops that compute the
+# same function.
 #
 # The top-level object MAY contain additional keys prefixed with "x_" for
 # host-application metadata (e.g. "x_gate_name", "x_author").

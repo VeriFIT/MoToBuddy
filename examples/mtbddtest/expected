@@ -222,6 +222,7 @@ PASS: remapping a type name between two files takes effect
 PASS: equal extension ops of one file share an op id
 PASS: changing a registry in place takes effect for ops built afterwards
 PASS: an unchanged registry and its copies share op ids
+PASS: two parsed files never share cached results
 
 == combinators: work linear in nodes on the parity function ==
 PASS: parity: X on the last variable flips the parity
@@ -250,5 +251,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=169 failed=0 xfailed=0
+passed=170 failed=0 xfailed=0
 All tests passed.
