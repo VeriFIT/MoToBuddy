@@ -269,6 +269,11 @@ PASS: second session registers and runs the same callback
 PASS: a built-in kept across sessions refreezes as itself
 PASS: a new session may choose another strategy
 
+== set CUSTOM with a built-in installed ==
+Error: missing callbacks for normalization strategy on type 0
+PASS: set CUSTOM with only a built-in installed is a hard error
+PASS: set CUSTOM after registering a callback is accepted
+
 == set_normalization missing callbacks ==
 Error: missing callbacks for normalization strategy on type 0
 PASS: first-nonzero without mul/div/is_zero errors
@@ -455,5 +460,5 @@ PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
 ----------------------------------------
-passed=339 failed=0
+passed=341 failed=0
 All tests passed.
