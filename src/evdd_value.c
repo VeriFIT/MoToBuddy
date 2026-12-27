@@ -49,6 +49,12 @@ static evddNormResult evdd_norm_max_magnitude(evdd_value_id w_low,
                                               evdd_value_id w_high);
 static evddNormResult evdd_norm_l2(evdd_value_id w_low, evdd_value_id w_high);
 
+static int evdd_norm_is_builtin(evdd_value_normalize_function_t fn)
+{
+    return fn == evdd_norm_first_nonzero || fn == evdd_norm_low ||
+           fn == evdd_norm_max_magnitude || fn == evdd_norm_l2;
+}
+
 /* -------------------------------------------------------------------------
  * Helpers
  * ---------------------------------------------------------------------- */
@@ -425,7 +431,10 @@ void evdd_set_normalization(evdd_value_type type, evddNormalizeStrategy strategy
             fns->normalizefun = evdd_norm_l2;
         break;
     case EVDD_NORMALIZE_CUSTOM:
-        ok = fns->normalizefun != NULL;
+        /* A built-in callback may be installed from an earlier session
+         * (evdd_value_done lifts the freeze but keeps it): that is not a
+         * custom one, and accepting it would label the built-in CUSTOM. */
+        ok = fns->normalizefun != NULL && !evdd_norm_is_builtin(fns->normalizefun);
         break;
     default:
         ok = 0;

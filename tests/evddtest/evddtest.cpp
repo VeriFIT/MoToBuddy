@@ -1135,6 +1135,31 @@ static void test_normalize_freeze_second_session(void) {
     teardown_values();
 }
 
+/* A built-in kept across evdd_value_done is not a custom callback, so
+ * picking CUSTOM for it must fail instead of relabelling it. */
+static void test_custom_needs_custom_callback(void) {
+    printf("\n== set CUSTOM with a built-in installed ==\n");
+    evdd_value_type b = register_dbl_type();
+    evdd_set_normalization(b, EVDD_NORMALIZE_LOW);
+    evdd_value_done();
+    reset_errors();
+    evdd_set_normalization(b, EVDD_NORMALIZE_CUSTOM);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_OP &&
+               evdd_value_functions_list[b].strategy == EVDD_NORMALIZE_LOW &&
+               !evdd_value_functions_list[b].strategy_frozen,
+           "set CUSTOM with only a built-in installed is a hard error");
+
+    reset_errors();
+    evdd_register_normalize_function(b, high_unit_norm);
+    evdd_set_normalization(b, EVDD_NORMALIZE_CUSTOM);
+    EXPECT(g_error_count == 0 &&
+               evdd_value_functions_list[b].strategy == EVDD_NORMALIZE_CUSTOM &&
+               EVDDVALUENORMALIZE(b) == high_unit_norm,
+           "set CUSTOM after registering a callback is accepted");
+
+    teardown_values();
+}
+
 static void test_set_normalization_missing_callbacks(void) {
     printf("\n== set_normalization missing callbacks ==\n");
     evdd_value_type t = evdd_new_value_type();
@@ -2346,6 +2371,7 @@ int main(void) {
     test_normalize_freeze_on_first_use();
     test_normalize_freeze_repeat();
     test_normalize_freeze_second_session();
+    test_custom_needs_custom_callback();
     test_set_normalization_missing_callbacks();
     test_two_types_two_norms();
     test_independent_of_bdd_init();
