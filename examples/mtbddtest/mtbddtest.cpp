@@ -43,6 +43,7 @@
 #include "bdd.h"
 #include "mtbddop.h"
 #include "mosf_parser.h"
+#include "mtbdd_cache_registry.h"
 
 /* ------------------------------------------------------------------------=
  * Minimal test harness
@@ -2356,6 +2357,560 @@ static void test_apply_mismatch_stops() {
     teardown();
 }
 
+/* ------------------------------------------------------------------------=
+ * Tests: terminal-type registration errors and terminal edge cases
+ * ---------------------------------------------------------------------= */
+
+static void *op_null(void *l, void *r) {
+    (void)l;
+    (void)r;
+    return nullptr;
+}
+
+static void test_terminal_edge_cases() {
+    printf("\n== terminal registration errors and edge cases ==\n");
+    Fixture f = setup_custom(2);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_mtbdd_error);
+
+    /* Registering a function for a type that was never created fails. */
+    const unsigned bad = (unsigned)mtbdd_terminal_type_number;
+    g_mtbdd_error = 0;
+    mtbdd_register_hash_function(bad, int_hash);
+    EXPECT(g_mtbdd_error == BDD_OP, "register_hash_function rejects an unknown type");
+    g_mtbdd_error = 0;
+    mtbdd_register_compare_function(bad, int_cmp);
+    EXPECT(g_mtbdd_error == BDD_OP, "register_compare_function rejects an unknown type");
+    g_mtbdd_error = 0;
+    mtbdd_register_free_function(bad, int_freefun_internals_only);
+    EXPECT(g_mtbdd_error == BDD_OP, "register_free_function rejects an unknown type");
+    g_mtbdd_error = 0;
+    mtbdd_register_to_str_function(bad, int_tostr);
+    EXPECT(g_mtbdd_error == BDD_OP, "register_to_str_function rejects an unknown type");
+    g_mtbdd_error = 0;
+    BDD five = bdd_addref(make_int_leaf(f, 5));
+    EXPECT(g_mtbdd_error == 0 && ISTERMINAL(five) && leaf_int(five) == 5 &&
+               make_int_leaf(f, 5) == five,
+           "a rejected registration leaves the existing types working");
+
+    /* A CUSTOM type without a compare function cannot intern values: the
+     * error is reported, the result is the constant 0, and the value is
+     * released (freefun once, then free). */
+    unsigned nocmp = mtbdd_new_terminal_type();
+    mtbdd_register_free_function(nocmp, int_freefun_internals_only);
+    g_mtbdd_error = 0;
+    g_freefun_calls = 0;
+    BDD orphan = mtbdd_maketerminal(box_int(1), nocmp);
+    EXPECT(orphan == 0 && g_mtbdd_error == BDD_OP && g_freefun_calls == 1,
+           "maketerminal of a type without compare reports BDD_OP and frees the value");
+
+    /* Compare removed after a leaf of the type exists: apply cannot dedup
+     * its result and reports BDD_OP. */
+    mtbdd_register_compare_function(f.int_type, nullptr);
+    g_mtbdd_error = 0;
+    BDD neg = mtbdd_apply_unary(five, op_neg);
+    EXPECT(neg == 0 && g_mtbdd_error == BDD_OP,
+           "apply on a type whose compare was removed reports BDD_OP");
+    mtbdd_register_compare_function(f.int_type, int_cmp);
+    bdd_gbc(); /* drop the cached failure */
+    g_mtbdd_error = 0;
+    neg = mtbdd_apply_unary(five, op_neg);
+    EXPECT(g_mtbdd_error == 0 && ISTERMINAL(neg) && leaf_int(neg) == -5,
+           "apply works again once the compare is restored");
+
+    /* An operation that returns NULL at a leaf yields the constant 0. */
+    g_mtbdd_error = 0;
+    EXPECT(mtbdd_apply(five, five, op_null) == 0 && g_mtbdd_error == 0,
+           "an apply operation returning NULL gives the constant 0");
+
+    /* delete_terminal ignores NULL and internal nodes. */
+    BDD node = bdd_addref(bdd_makenode(0, five, make_int_leaf(f, 6)));
+    BDD lo = LOW(node), hi = HIGH(node);
+    mtbdd_delete_terminal(nullptr);
+    mtbdd_delete_terminal(&bddnodes[node]);
+    EXPECT(LOW(node) == lo && HIGH(node) == hi && leaf_int(lo) == 5 && leaf_int(hi) == 6,
+           "delete_terminal ignores NULL and internal nodes");
+
+    /* mtbdd_set_decision rewires the children of a node in place. */
+    BDD seven = bdd_addref(make_int_leaf(f, 7));
+    BDD rewired = mtbdd_set_decision(node, seven, five);
+    bool rewired_ok = rewired == node && LOW(node) == seven && HIGH(node) == five;
+    mtbdd_set_decision(node, lo, hi); /* restore: the node is in the unique table */
+    EXPECT(rewired_ok && LOW(node) == lo && HIGH(node) == hi,
+           "set_decision rewires LOW/HIGH in place and returns the node");
+
+    /* A slot shaped like a free-list entry (low == -1 overlays the type)
+     * or one with a stale value index is not a live terminal. */
+    BddNode fake;
+    memset(&fake, 0, sizeof fake);
+    fake.level = MAXLEVEL;
+    fake.index = 0;
+    fake.type = 0xFFFFFFFFu;
+    mtbdd_delete_terminal(&fake);
+    fake.type = f.int_type;
+    fake.index = (unsigned)mtbddmaxTerminalSize;
+    int used_before = mtbddTerminalUsed;
+    mtbdd_delete_terminal(&fake);
+    EXPECT(mtbddTerminalUsed == used_before && leaf_int(five) == 5,
+           "delete_terminal ignores a slot with an unknown type or index");
+
+    /* Deleting a terminal twice frees its value once. Last, as the node
+     * stays in the table with no value. */
+    unsigned freed = mtbdd_new_terminal_type();
+    mtbdd_register_compare_function(freed, int_cmp);
+    mtbdd_register_hash_function(freed, int_hash);
+    mtbdd_register_free_function(freed, int_freefun_internals_only);
+    BDD t = mtbdd_maketerminal(box_int(77), freed);
+    g_freefun_calls = 0;
+    mtbdd_delete_terminal(&bddnodes[t]);
+    mtbdd_delete_terminal(&bddnodes[t]);
+    EXPECT(g_freefun_calls == 1 && mtbdd_getTerminalValue(t) == nullptr,
+           "delete_terminal twice frees the value once");
+
+    bdd_delref(seven);
+    bdd_delref(node);
+    bdd_delref(five);
+    bdd_error_hook(bdd_default_errhandler);
+    teardown();
+
+    /* Non-terminal passed where a terminal is expected (INTVAL, where the
+     * node layout makes the fall-through read in bounds). */
+    mtbdd_init(1000, 1000);
+    bdd_setvarnum(2);
+    SETDOMAIN(INTVAL);
+    bdd_error_hook(record_mtbdd_error);
+    int v5 = 5, v6 = 6;
+    BDD i5 = mtbdd_maketerminal(&v5, 0);
+    BDD i6 = mtbdd_maketerminal(&v6, 0);
+    BDD in = bdd_addref(bdd_makenode(0, i5, i6));
+    g_mtbdd_error = 0;
+    void *pv = mtbdd_getTerminalValue(in);
+    EXPECT(g_mtbdd_error == BDD_OP, "getTerminalValue on an internal node reports BDD_OP");
+    XFAIL_EXPECT(pv == nullptr,
+                 "getTerminalValue on an internal node returns NULL after the error");
+    g_mtbdd_error = 0;
+    void *pn = mtbdd_getvaluep(&bddnodes[in]);
+    EXPECT(g_mtbdd_error == BDD_OP, "getvaluep on an internal node reports BDD_OP");
+    XFAIL_EXPECT(pn == nullptr, "getvaluep on an internal node returns NULL after the error");
+
+    /* INTVAL keeps values in the node, so there is no value table. */
+    EXPECT(mtbdd_insertvalue(&v5) == -1, "insertvalue in the INTVAL domain returns -1");
+    EXPECT(mtbdd_findterminal(&v5, NODEHASH(MAXLEVEL, 42, 5), 0) == -1,
+           "findterminal in the INTVAL domain skips terminals without a table slot");
+
+    /* Domains without terminal support. */
+    SETDOMAIN(CHARVAL);
+    char ch = 'x';
+    EXPECT(mtbdd_maketerminal(&ch, 0) == -1 && mtbdd_insertvalue(&ch) == -1,
+           "CHARVAL: maketerminal and insertvalue return -1");
+    EXPECT(mtbdd_getTerminalValue(i5) == nullptr && mtbdd_getvaluep(&bddnodes[i5]) == nullptr,
+           "CHARVAL: terminal values read as NULL");
+    char ch2 = 'y';
+    EXPECT(mtbdd_terminal_hash_gbc(&ch, 0) == NODEHASH(MAXLEVEL, 42, 42) &&
+               mtbdd_terminal_hash_gbc(&ch2, 0) == NODEHASH(MAXLEVEL, 42, 42),
+           "CHARVAL: hash_gbc puts every value in one bucket");
+    mtbdd_delete_terminal(&bddnodes[i5]);
+    SETDOMAIN(INTVAL);
+    EXPECT(*(int *)mtbdd_getTerminalValue(i5) == 5,
+           "delete_terminal in CHARVAL leaves the node alone");
+    bdd_delref(in);
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+
+    /* Two constant operands carry no type; the result type is read from
+     * the constant node's fields (type 1 for bddtrue). With a single
+     * registered type that is not a valid type. */
+    {
+        mtbdd_init(1000, 1000);
+        bdd_setvarnum(1);
+        SETDOMAIN(CUSTOM);
+        bdd_error_hook(record_mtbdd_error);
+        unsigned only = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(only, int_cmp);
+        mtbdd_register_hash_function(only, int_hash);
+        g_mtbdd_error = 0;
+        BDD one_one = mtbdd_apply(1, 1, op_add);
+        XFAIL_EXPECT(g_mtbdd_error == 0 && !ISCONST(one_one) && leaf_int(one_one) == 0,
+                     "apply(true, true) with one registered type gives a leaf of that type");
+        bdd_error_hook(bdd_default_errhandler);
+        bdd_done();
+    }
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: GC and value-table growth with live terminals
+ * ---------------------------------------------------------------------= */
+
+static void test_terminal_gc_and_growth() {
+    printf("\n== terminals across GC and table growth ==\n");
+
+    /* LONG: live terminals are rehashed by value during GC. */
+    mtbdd_init(1000, 1000);
+    bdd_setvarnum(1);
+    SETDOMAIN(LONGVAL);
+    bdd_gbc_hook(NULL);
+    const int NV = 50;
+    std::vector<BDD> lt(NV);
+    for (int i = 0; i < NV; ++i) {
+        long v = 1000000000000L * i - 7;
+        lt[i] = mtbdd_maketerminal(&v, 0);
+        if (i % 2 == 0)
+            bdd_addref(lt[i]);
+    }
+    bdd_gbc();
+    bool long_ok = mtbddTerminalUsed == NV / 2;
+    for (int i = 0; i < NV; i += 2) {
+        long v = 1000000000000L * i - 7;
+        long_ok = long_ok && mtbdd_maketerminal(&v, 0) == lt[i] &&
+                  *(long *)mtbdd_getTerminalValue(lt[i]) == v;
+    }
+    BddNode stale;
+    memset(&stale, 0, sizeof stale);
+    stale.level = MAXLEVEL;
+    stale.index = (unsigned)mtbddmaxTerminalSize;
+    mtbdd_delete_terminal(&stale);
+    long_ok = long_ok && mtbddTerminalUsed == NV / 2;
+    long fresh = 31;
+    BDD lf = mtbdd_maketerminal(&fresh, 0);
+    EXPECT(long_ok && ISTERMINAL(lf) && *(long *)mtbdd_getTerminalValue(lf) == 31,
+           "LONGVAL: GC frees dead terminals, live ones stay interned");
+    bdd_done();
+
+    /* DOUBLE: same, hashed by the bits of the value. */
+    mtbdd_init(1000, 1000);
+    bdd_setvarnum(1);
+    SETDOMAIN(DOUBLEVAL);
+    bdd_gbc_hook(NULL);
+    std::vector<BDD> dt(NV);
+    for (int i = 0; i < NV; ++i) {
+        double v = i + 0.25;
+        dt[i] = mtbdd_maketerminal(&v, 0);
+        if (i % 2 == 1)
+            bdd_addref(dt[i]);
+    }
+    bdd_gbc();
+    bool dbl_ok = mtbddTerminalUsed == NV / 2;
+    for (int i = 1; i < NV; i += 2) {
+        double v = i + 0.25;
+        dbl_ok = dbl_ok && mtbdd_maketerminal(&v, 0) == dt[i] &&
+                 *(double *)mtbdd_getTerminalValue(dt[i]) == v;
+    }
+    double dfresh = -2.5;
+    BDD df = mtbdd_maketerminal(&dfresh, 0);
+    EXPECT(dbl_ok && ISTERMINAL(df) && *(double *)mtbdd_getTerminalValue(df) == -2.5,
+           "DOUBLEVAL: GC frees dead terminals, live ones stay interned");
+    bdd_done();
+
+    /* CUSTOM: leaves share hash buckets with internal nodes; lookup skips
+     * those and still finds each leaf. */
+    {
+        Fixture g = setup_custom(10);
+        bdd_gbc_hook(NULL);
+        std::vector<int> vals(1024);
+        for (int i = 0; i < 1024; ++i)
+            vals[i] = 3 * i + 1;
+        BDD tree = bdd_addref(build_int_tree(g, vals));
+        bool found = true;
+        for (int i = 0; i < 1024 && found; ++i) {
+            int a = i;
+            BDD n = tree;
+            for (int lv = 0; lv < 10; ++lv)
+                n = ((a >> (9 - lv)) & 1) ? HIGH(n) : LOW(n);
+            found = make_int_leaf(g, vals[i]) == n && leaf_int(n) == vals[i];
+        }
+        EXPECT(found, "CUSTOM leaves are found among internal nodes in shared buckets");
+        bdd_delref(tree);
+        teardown();
+    }
+
+    /* CUSTOM: more live leaves than the initial value table holds. */
+    Fixture f = setup_custom(1);
+    bdd_gbc_hook(NULL);
+    const int NC = 10050;
+    std::vector<BDD> ct(NC);
+    for (int i = 0; i < NC; ++i)
+        ct[i] = bdd_addref(make_int_leaf(f, i));
+    bool grow_ok = mtbddTerminalUsed == NC && mtbddmaxTerminalSize >= NC;
+    for (int i = 0; i < NC && grow_ok; ++i)
+        grow_ok = leaf_int(ct[i]) == i;
+    const int probes[] = {0, 9999, 10000, NC - 1};
+    for (int i : probes)
+        grow_ok = grow_ok && make_int_leaf(f, i) == ct[i];
+    EXPECT(grow_ok, "CUSTOM value table grows past its initial size");
+
+    for (int i = 1; i < NC; i += 2)
+        bdd_delref(ct[i]);
+    bdd_gbc();
+    bool after_gc = mtbddTerminalUsed == (NC + 1) / 2;
+    for (int i = 0; i < NC && after_gc; i += 2)
+        after_gc = leaf_int(ct[i]) == i && make_int_leaf(f, i) == ct[i];
+    BDD back = make_int_leaf(f, 1);
+    EXPECT(after_gc && ISTERMINAL(back) && leaf_int(back) == 1,
+           "CUSTOM: GC after growth keeps live leaves and reuses freed slots");
+    teardown();
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: guards that always ask for recursion, guarded collapse, NULL ops
+ * ---------------------------------------------------------------------= */
+
+static int g_guard_calls = 0;
+
+/* Always flags the result invalid; at two leaves it still returns the sum. */
+static BDD guarded_sum_always_invalid(BDD l, BDD r) {
+    ++g_guard_calls;
+    FLAG_INVALID_APPLY();
+    if ((ISTERMINAL(l) || ISCONST(l)) && (ISTERMINAL(r) || ISCONST(r)))
+        return make_int_leaf(*g_guard_fixture,
+                             (ISTERMINAL(l) ? leaf_int(l) : 0) + (ISTERMINAL(r) ? leaf_int(r) : 0));
+    return 0;
+}
+
+static BDD guarded_sum_param_always_invalid(BDD l, BDD r, size_t p) {
+    ++g_guard_calls;
+    FLAG_INVALID_APPLY();
+    if ((ISTERMINAL(l) || ISCONST(l)) && (ISTERMINAL(r) || ISCONST(r)))
+        return make_int_leaf(*g_guard_fixture, (ISTERMINAL(l) ? leaf_int(l) : 0) +
+                                                   (ISTERMINAL(r) ? leaf_int(r) : 0) + (int)p);
+    return 0;
+}
+
+static BDD guarded_scale_always_invalid(BDD l, void *arg) {
+    FLAG_INVALID_APPLY();
+    if (ISTERMINAL(l))
+        return make_int_leaf(*g_guard_fixture, leaf_int(l) * (int)(size_t)arg);
+    return l;
+}
+
+static BDD guarded_identity_op(size_t ctrl, BDD node) {
+    (void)ctrl;
+    FLAG_INVALID_OPERATION();
+    return node;
+}
+
+static void test_guarded_invalid_flags() {
+    printf("\n== guarded ops that never flag a valid result ==\n");
+    Fixture f = setup_custom(3);
+    g_guard_fixture = &f;
+    bdd_error_hook(record_mtbdd_error);
+
+    BDD l = bdd_addref(bdd_makenode(0, make_int_leaf(f, 1), make_int_leaf(f, 2)));
+    BDD r = bdd_addref(bdd_makenode(1, make_int_leaf(f, 10), make_int_leaf(f, 20)));
+
+    /* Four leaf pairs, each seen by the guard and then evaluated by op
+     * again; plus the guard calls at the three internal pairs. */
+    g_guard_calls = 0;
+    BDD s = bdd_addref(mtbdd_apply_guarded(l, r, guarded_sum_always_invalid));
+    EXPECT(leaf_int(LOW(LOW(s))) == 11 && leaf_int(HIGH(LOW(s))) == 21 &&
+               leaf_int(LOW(HIGH(s))) == 12 && leaf_int(HIGH(HIGH(s))) == 22 &&
+               g_guard_calls == 3 + 2 * 4,
+           "apply_guarded uses op at a leaf pair even if flagged invalid");
+    g_guard_calls = 0;
+    BDD sp = bdd_addref(mtbdd_apply_guarded_param(l, r, guarded_sum_param_always_invalid, 100));
+    EXPECT(leaf_int(LOW(LOW(sp))) == 111 && leaf_int(HIGH(HIGH(sp))) == 122 &&
+               g_guard_calls == 3 + 2 * 4,
+           "apply_guarded_param uses op at a leaf pair even if flagged invalid");
+
+    BDD sc = bdd_addref(mtbdd_apply_unary_guarded(r, guarded_scale_always_invalid, 3));
+    EXPECT(leaf_int(LOW(sc)) == 30 && leaf_int(HIGH(sc)) == 60,
+           "apply_unary_guarded uses op at a leaf even if flagged invalid");
+
+    /* operation_guarded: the virtual node made for a leaf or a node below
+     * the target has equal children; an identity op leaves it in place and
+     * the library collapses it to the operand. */
+    size_t controls0[] = {0};
+    BDD leaf = LOW(r);
+    EXPECT(mtbdd_operation_guarded(leaf, controls0, 0, guarded_identity_op) == leaf,
+           "operation_guarded collapses the virtual node of a leaf");
+    EXPECT(mtbdd_operation_guarded(r, controls0, 0, guarded_identity_op) == r,
+           "operation_guarded collapses the virtual node above a skipped level");
+
+    g_mtbdd_error = 0;
+    EXPECT(mtbdd_operation_param(l, controls0, 0, nullptr, 1) == 0 && g_mtbdd_error == BDD_OP,
+           "operation_param with a NULL operation reports BDD_OP");
+
+    BDD refs[] = {sc, sp, s, r, l};
+    for (BDD n : refs)
+        bdd_delref(n);
+    g_guard_fixture = nullptr;
+    bdd_error_hook(bdd_default_errhandler);
+    teardown();
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: ITE on every level ordering of (f, g, h)
+ * ---------------------------------------------------------------------= */
+
+/* Leaf reached by the assignment (bit i = value of level i). */
+static BDD eval_path(BDD n, int a) {
+    while (!ISCONST(n) && !ISTERMINAL(n))
+        n = ((a >> LEVEL(n)) & 1) ? HIGH(n) : LOW(n);
+    return n;
+}
+
+/* ite(f, g, h) agrees with f ? g : h on every assignment of 4 levels. */
+static bool ite_matches(BDD f, BDD g, BDD h) {
+    BDD res = mtbdd_ite(f, g, h);
+    for (int a = 0; a < 16; ++a) {
+        BDD want = eval_path(f, a) == 1 ? eval_path(g, a) : eval_path(h, a);
+        if (eval_path(res, a) != want)
+            return false;
+    }
+    return true;
+}
+
+static void test_ite_level_orders() {
+    printf("\n== mtbdd_ite: level orderings ==\n");
+    Fixture f = setup_custom(4);
+    bdd_gbc_hook(NULL);
+    BDD a = make_int_leaf(f, 1), b = make_int_leaf(f, 2), c = make_int_leaf(f, 3);
+    BDD d = make_int_leaf(f, 4), e = make_int_leaf(f, 5);
+    auto x = [](int k) { return bdd_makenode(k, 0, 1); };
+    auto N = [](int k, BDD lo, BDD hi) { return bdd_makenode(k, lo, hi); };
+
+    EXPECT(ite_matches(x(0), N(0, a, b), N(0, c, d)), "ite: f, g, h on one level");
+    EXPECT(ite_matches(x(0), N(0, a, b), N(1, c, d)), "ite: f = g above h");
+    EXPECT(ite_matches(x(1), N(1, a, b), N(0, c, d)), "ite: f = g below h");
+    EXPECT(ite_matches(x(0), N(1, a, b), N(0, c, d)), "ite: f = h above g");
+    EXPECT(ite_matches(x(1), N(2, a, b), N(0, c, d)), "ite: h above f above g");
+    EXPECT(ite_matches(x(2), N(0, a, b), N(3, c, d)), "ite: g above f above h");
+    EXPECT(ite_matches(x(2), N(1, a, b), N(0, N(3, c, d), N(3, c, e))),
+           "ite: h above g above f");
+
+    /* Both branches leaves: the shortcut builds node(LEVEL(f), g, h),
+     * which puts g on the LOW edge and ignores f below its top. */
+    XFAIL_EXPECT(ite_matches(x(0), a, b), "ite(x0, g, h) with leaf g, h selects g where x0 = 1");
+    XFAIL_EXPECT(ite_matches(N(0, 0, x(1)), a, b),
+                 "ite(x0 & x1, g, h) with leaf g, h depends on x1");
+    teardown();
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: registry of local caches
+ * ---------------------------------------------------------------------= */
+
+static void test_cache_registry() {
+    printf("\n== local cache registry ==\n");
+    Fixture f = setup_custom(2);
+    (void)f;
+    bdd_gbc_hook(NULL);
+    EXPECT(g_cache_registry.head == nullptr, "registry starts empty");
+
+    BddCache c1, c2, c3;
+    BddCache_init(&c1, 100);
+    BddCache_init(&c2, 100);
+    BddCache_init(&c3, 100);
+    MtbddCache_registry_register(&c1);
+    MtbddCache_registry_register(&c2);
+    MtbddCache_registry_register(&c3);
+
+    BddCacheData *e1 = BddCache_lookup(&c1, 7);
+    BddCache_store(e1, &c1, 1, 2, 3, 4);
+    EXPECT(BddCache_is_valid(&c1, e1), "stored entry is valid");
+    int g1 = c1.current_generation, g2 = c2.current_generation, g3 = c3.current_generation;
+    bdd_gbc();
+    EXPECT(!BddCache_is_valid(&c1, e1) && c1.current_generation == g1 + 1 &&
+               c2.current_generation == g2 + 1 && c3.current_generation == g3 + 1,
+           "GC resets every registered cache");
+
+    /* Unregister from the middle of the list, then a cache not in it. */
+    MtbddCache_registry_unregister(&c2);
+    MtbddCache_registry_unregister(&c2);
+    g1 = c1.current_generation, g2 = c2.current_generation, g3 = c3.current_generation;
+    bdd_gbc();
+    EXPECT(c1.current_generation == g1 + 1 && c2.current_generation == g2 &&
+               c3.current_generation == g3 + 1,
+           "an unregistered cache is no longer reset, the others still are");
+
+    MtbddCache_registry_resize_all(100);
+    bool small_ok = c1.tablesize >= 1024 && c1.tablesize < 1100 &&
+                    c3.tablesize == c1.tablesize && c2.tablesize < 1024;
+    MtbddCache_registry_resize_all(16 * 5000);
+    EXPECT(small_ok && c1.tablesize >= 5000 && c1.tablesize < 5100 &&
+               c3.tablesize == c1.tablesize && c2.tablesize < 1024,
+           "resize_all sizes registered caches to newsize/16, at least 1024");
+
+    MtbddCache_registry_unregister(&c1);
+    MtbddCache_registry_unregister(&c3);
+    EXPECT(g_cache_registry.head == nullptr, "registry is empty after unregistering all");
+    BddCache_done(&c1);
+    BddCache_done(&c2);
+    BddCache_done(&c3);
+    teardown();
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: lockstep with one-sided descent on reduced diagrams
+ * ---------------------------------------------------------------------= */
+
+static BDDPair lockstep_exchange(int target, Branch pref, BDD l, BDD r) {
+    BinaryNodeOp exchange = [](BDD x, BDD y) -> BDDPair { return BDDPair(y, x); };
+    return mtbdd_with_lockstep_to(target, exchange, pref, Branch::ITSELF, pref,
+                                  Branch::ITSELF)(l, r);
+}
+
+#if !defined(_WIN32)
+/* Child: lockstep with descent L from two roots above the target. Exits 0
+ * if the LOW branches were exchanged and the HIGH branches kept. */
+static void lockstep_one_sided_above_target_child() {
+    Fixture f = setup_custom(2);
+    BDD a = make_int_leaf(f, 1), b = make_int_leaf(f, 2);
+    BDD c = make_int_leaf(f, 3), d = make_int_leaf(f, 4);
+    BDD l = bdd_addref(bdd_makenode(0, a, b));
+    BDD r = bdd_addref(bdd_makenode(0, c, d));
+    BDDPair p = lockstep_exchange(1, Branch::L, l, r);
+    bool ok = eval_path(p.first, 0) == c && eval_path(p.first, 1) == b &&
+              eval_path(p.second, 0) == a && eval_path(p.second, 1) == d;
+    exit(ok ? 0 : 1);
+}
+#endif
+
+static void test_lockstep_one_sided() {
+    printf("\n== lockstep: one-sided descent ==\n");
+    Fixture f = setup_custom(DV);
+    bdd_gbc_hook(NULL);
+    BDD a = bdd_addref(make_int_leaf(f, 1));
+    BDD b = bdd_addref(make_int_leaf(f, 2));
+    BDD c = bdd_addref(make_int_leaf(f, 3));
+    BDD n = bdd_addref(bdd_makenode(1, a, b));
+
+    const Branch prefs[] = {Branch::L, Branch::R};
+    const char *names[] = {"L", "R"};
+    for (int pi = 0; pi < 2; ++pi) {
+        /* Roots below the target: both become virtual nodes at the target. */
+        BDDPair q = lockstep_exchange(1, prefs[pi], a, c);
+        char msg[128];
+        snprintf(msg, sizeof msg, "lockstep_to(1, exchange, %s) on two leaves exchanges them",
+                 names[pi]);
+        bool ok = true;
+        for (int x = 0; x < DN; ++x)
+            ok = ok && eval_path(q.first, x) == c && eval_path(q.second, x) == a;
+        EXPECT(ok, msg);
+
+        /* One root at the target, the other a leaf. */
+        BDDPair m = lockstep_exchange(1, prefs[pi], n, c);
+        ok = true;
+        for (int x = 0; x < DN; ++x)
+            ok = ok && eval_path(m.first, x) == c && eval_path(m.second, x) == eval_path(n, x);
+        snprintf(msg, sizeof msg,
+                 "lockstep_to(1, exchange, %s) on a node at the target and a leaf", names[pi]);
+        EXPECT(ok, msg);
+    }
+    BDD refs[] = {n, c, b, a};
+    for (BDD r : refs)
+        bdd_delref(r);
+    teardown();
+
+#if !defined(_WIN32)
+    /* With L or R descent, a node above the target recurses on itself for
+     * the branch it does not follow, until the reference stack overflows. */
+    ChildResult res = run_in_child(lockstep_one_sided_above_target_child);
+    XFAIL_EXPECT(res.state == ChildResult::WAITED && WIFEXITED(res.status) &&
+                     WEXITSTATUS(res.status) == 0,
+                 "lockstep_to with descent L from roots above the target terminates");
+#endif
+}
+
 int main() {
     printf("MoToBuddy MTBDD test suite\n");
 
@@ -2386,6 +2941,12 @@ int main() {
     test_combinator_parity_linear();
     test_operation_param_differential();
     test_all_domains();
+    test_terminal_edge_cases();
+    test_terminal_gc_and_growth();
+    test_guarded_invalid_flags();
+    test_ite_level_orders();
+    test_cache_registry();
+    test_lockstep_one_sided();
 
     printf("\n----------------------------------------\n");
     printf("passed=%d failed=%d xfailed=%d\n", g_passed, g_failed, g_xfailed);
