@@ -12,6 +12,7 @@
 #undef CPLUSPLUS
 #endif
 
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2342,6 +2343,452 @@ static void test_cell_diagram(void)
 }
 
 /* ------------------------------------------------------------------------=
+ * Coverage: argument checks, operator lifecycle, node-table limits
+ * ---------------------------------------------------------------------= */
+
+/* Each registration with a type that was never created reports BDD_OP once
+ * and changes nothing; so does interning with such a type. */
+static void test_value_api_errors(void) {
+    printf("\n== value API argument errors ==\n");
+    teardown_values();
+    evdd_value_type t = register_int_type();
+    evdd_value_type bad = (evdd_value_type)evdd_value_type_number;
+    int ok = 1;
+
+#define BAD_TYPE_CALL(call)                                                    \
+    do {                                                                       \
+        reset_errors();                                                        \
+        call;                                                                  \
+        if (g_error_count != 1 || g_last_error != BDD_OP)                      \
+            ok = 0;                                                            \
+    } while (0)
+
+    BAD_TYPE_CALL(evdd_register_cell_function(bad, cell_real, 1));
+    BAD_TYPE_CALL(evdd_register_compare_function(bad, int_cmp));
+    BAD_TYPE_CALL(evdd_register_free_function(bad, int_free_internals));
+    BAD_TYPE_CALL(evdd_register_to_str_function(bad, int_tostr));
+    BAD_TYPE_CALL(evdd_register_mul_function(bad, int_mul));
+    BAD_TYPE_CALL(evdd_register_div_function(bad, int_div));
+    BAD_TYPE_CALL(evdd_register_add_function(bad, int_add));
+    BAD_TYPE_CALL(evdd_register_sub_function(bad, int_sub));
+    BAD_TYPE_CALL(evdd_register_is_zero_function(bad, int_is_zero));
+    BAD_TYPE_CALL(evdd_register_is_one_function(bad, int_is_one));
+    BAD_TYPE_CALL(evdd_register_abs_cmp_function(bad, int_abs_cmp));
+    BAD_TYPE_CALL(evdd_register_abs_sq_function(bad, int_abs_sq));
+    BAD_TYPE_CALL(evdd_register_sqrt_function(bad, dbl_sqrt));
+    BAD_TYPE_CALL(evdd_set_normalization(bad, EVDD_NORMALIZE_LOW));
+#undef BAD_TYPE_CALL
+    EXPECT(ok, "api errors: every register_* and set_normalization rejects an unknown type");
+    EXPECT(evdd_value_type_number == (int)bad, "api errors: no type was created by the rejected calls");
+
+    reset_errors();
+    int frees = g_freefun_calls;
+    evdd_value_id id = evdd_value_intern(box_int(4), bad);
+    EXPECT(id == EVDD_VALUE_ZERO && g_last_error == BDD_OP && evddValueUsed == 0,
+           "api errors: intern with an unknown type returns ZERO and stores nothing");
+    EXPECT(g_freefun_calls == frees,
+           "api errors: the payload is freed without another type's free callback");
+
+    /* A strategy value outside the enumerators is rejected, the type stays open. */
+    reset_errors();
+    evdd_set_normalization(t, (evddNormalizeStrategy)5);
+    EXPECT(g_last_error == BDD_OP && !evdd_value_functions_list[t].strategy_frozen &&
+               EVDDVALUENORMALIZE(t) == NULL,
+           "api errors: unknown normalization strategy is rejected");
+    reset_errors();
+    evdd_set_normalization(t, EVDD_NORMALIZE_LOW);
+    EXPECT(g_error_count == 0 && evdd_value_functions_list[t].strategy_frozen,
+           "api errors: a valid strategy is still accepted afterwards");
+
+    teardown_values();
+}
+
+/* Cell ids at the ends of the long long range: neighbors clamp, no overflow. */
+static void cell_extreme(void *p, long long *cell) {
+    double v = dbl_val(p);
+    cell[0] = v > 0 ? LLONG_MAX : (v < 0 ? LLONG_MIN : 0);
+}
+
+static void test_value_algebra_edges(void) {
+    printf("\n== value algebra edge cases ==\n");
+    teardown_values();
+    (void)register_int_type(); /* type 0 is what get_type reports for untyped */
+    evdd_value_type ti = register_int_type();
+    evdd_value_type td = register_dbl_type();
+    evdd_value_id two = intern_int(ti, 2);
+    evdd_value_id three = intern_int(ti, 3);
+    evdd_value_id half = intern_dbl(td, 0.5);
+
+    EXPECT(evdd_value_unit(EVDD_VALUE_ZERO) == EVDD_VALUE_ZERO,
+           "algebra edges: unit of ZERO is ZERO");
+    EXPECT(evdd_value_unit_from_pair(EVDD_VALUE_ZERO, EVDD_VALUE_ZERO) == EVDD_VALUE_ZERO,
+           "algebra edges: unit_from_pair of two zeros is ZERO");
+    EXPECT(get_int(evdd_value_unit_from_pair(EVDD_VALUE_ZERO, three)) == 1,
+           "algebra edges: unit_from_pair falls back to the second weight");
+    EXPECT(evdd_value_sub(three, EVDD_VALUE_ZERO) == three,
+           "algebra edges: a - 0 returns a itself");
+    EXPECT(get_int(evdd_value_sub(three, two)) == 1, "algebra edges: 3 - 2 = 1");
+
+    reset_errors();
+    EXPECT(evdd_value_div(two, half) == EVDD_VALUE_ZERO && g_last_error == BDD_OP,
+           "algebra edges: mixed-type div is reported and gives ZERO");
+    reset_errors();
+    EXPECT(evdd_value_sub(two, half) == EVDD_VALUE_ZERO && g_last_error == BDD_OP,
+           "algebra edges: mixed-type sub is reported and gives ZERO");
+
+    /* A type without a mul callback cannot multiply two non-unit values. */
+    evdd_value_type nomul = evdd_new_value_type();
+    evdd_register_hash_function(nomul, int_hash);
+    evdd_register_compare_function(nomul, int_cmp);
+    evdd_register_is_zero_function(nomul, int_is_zero);
+    evdd_register_is_one_function(nomul, int_is_one);
+    evdd_value_id n2 = intern_int(nomul, 2);
+    evdd_value_id n1 = intern_int(nomul, 1);
+    reset_errors();
+    EXPECT(evdd_value_mul(n2, n2) == EVDD_VALUE_ZERO && g_last_error == BDD_OP,
+           "algebra edges: mul without a mul callback is reported");
+    reset_errors();
+    EXPECT(evdd_value_mul(n2, n1) == n2 && g_error_count == 0,
+           "algebra edges: the is_one short-cut needs no mul callback");
+
+    /* Ids that name no live row: out of range, and collected by value gbc. */
+    evdd_value_id gone = intern_int(ti, 77);
+    evdd_value_addref(two);
+    evdd_value_addref(three);
+    evdd_value_addref(half);
+    evdd_value_addref(n2);
+    evdd_value_addref(n1);
+    EXPECT(evdd_value_gbc() >= 1 && evdd_value_get(gone) == NULL,
+           "algebra edges: value gbc frees an unreferenced id");
+    evdd_value_id far = (evdd_value_id)100000;
+    reset_errors();
+    EXPECT(!evdd_value_is_zero(gone) && !evdd_value_is_one(gone) &&
+               !evdd_value_is_zero(far) && !evdd_value_is_one(far),
+           "algebra edges: a dead id is neither zero nor one");
+    EXPECT(evdd_value_get_type(gone) == 0 && evdd_value_get_type(far) == 0 &&
+               evdd_value_get(far) == NULL,
+           "algebra edges: a dead id has no payload and reports type 0");
+    EXPECT(evdd_value_mul(gone, far) == EVDD_VALUE_ZERO && g_error_count == 0,
+           "algebra edges: mul of two dead ids is ZERO, not a mixed-type error");
+    teardown_values();
+
+    /* Cell callback at LLONG_MAX / LLONG_MIN: probing +1 / -1 clamps. */
+    evdd_value_type tc = register_dbl_type();
+    evdd_register_cell_function(tc, cell_extreme, 1);
+    evdd_value_id p5 = intern_dbl(tc, 5.0);
+    evdd_value_id p7 = intern_dbl(tc, 7.0);
+    evdd_value_id m3 = intern_dbl(tc, -3.0);
+    EXPECT(intern_dbl(tc, 5.0) == p5 && intern_dbl(tc, -3.0) == m3,
+           "algebra edges: values in the extreme cells still uniquify");
+    EXPECT(p5 != p7 && p5 != m3 && nearly(get_dbl(p7), 7.0),
+           "algebra edges: compare still separates values sharing an extreme cell");
+
+    /* No hash and no compare: linear search by pointer identity, so equal
+     * payloads at different addresses stay distinct ids. */
+    evdd_value_type tp = evdd_new_value_type();
+    evdd_value_id q1 = intern_dbl(tp, 1.25);
+    evdd_value_id q2 = intern_dbl(tp, 1.25);
+    EXPECT(q1 != EVDD_VALUE_ZERO && q2 != EVDD_VALUE_ZERO && q1 != q2 &&
+               nearly(get_dbl(q1), 1.25) && nearly(get_dbl(q2), 1.25),
+           "algebra edges: without hash or compare, equal payloads are not merged");
+    teardown_values();
+}
+
+/* MAX_MAGNITUDE without abs_cmp (cleared after the strategy froze) falls
+ * back to factoring the low weight. */
+static void test_normalize_max_magnitude_no_abscmp(void) {
+    printf("\n== max magnitude without abs_cmp ==\n");
+    teardown_values();
+    EXPECT(evdd_init(64) == 0, "max mag no abscmp: evdd_init");
+    evdd_value_type t = register_dbl_type();
+    evdd_set_normalization(t, EVDD_NORMALIZE_MAX_MAGNITUDE);
+
+    EVDD with = evdd_makenode(0, evdd_const(intern_dbl(t, 2.0)),
+                              evdd_const(intern_dbl(t, 6.0)));
+    EXPECT(nearly(get_dbl(with.w), 6.0) && nearly(get_dbl(EVDDWLOW(with.node)), 1.0 / 3.0) &&
+               nearly(get_dbl(EVDDWHIGH(with.node)), 1.0),
+           "max mag no abscmp: with abs_cmp the larger weight is factored out");
+
+    evdd_register_abs_cmp_function(t, NULL);
+    EVDD without = evdd_makenode(1, evdd_const(intern_dbl(t, 2.0)),
+                                 evdd_const(intern_dbl(t, 6.0)));
+    EXPECT(nearly(get_dbl(without.w), 2.0) &&
+               nearly(get_dbl(EVDDWLOW(without.node)), 1.0) &&
+               nearly(get_dbl(EVDDWHIGH(without.node)), 3.0),
+           "max mag no abscmp: without abs_cmp the low weight is factored out");
+
+    evdd_done();
+    teardown_values();
+}
+
+static EVDD two_var_sum_operand(evdd_value_type t, unsigned level, double lo, double hi) {
+    return evdd_makenode(level, evdd_const(intern_dbl(t, lo)), evdd_const(intern_dbl(t, hi)));
+}
+
+/* Value at assignment (x0, x1) of a diagram over levels 0 and 1. */
+static double eval2(EVDD e, int x0, int x1) {
+    double w = get_dbl(e.w);
+    while (e.node != EVDD_TRUE_NODE) {
+        int bit = EVDDLEVEL(e.node) == 0 ? x0 : x1;
+        w *= get_dbl(bit ? EVDDWHIGH(e.node) : EVDDWLOW(e.node));
+        e.node = bit ? EVDDHIGH(e.node) : EVDDLOW(e.node);
+    }
+    return w;
+}
+
+static void test_operator_lifecycle(void) {
+    printf("\n== operator lifecycle ==\n");
+    teardown_values();
+
+    /* Operators can be started, resized and stopped without a node table. */
+    EXPECT(!evdd_isrunning() && evdd_operator_resize(1) == 0,
+           "op lifecycle: resize before init starts the operators");
+    EXPECT(evdd_operator_init(64) == 0, "op lifecycle: a second operator_init is a no-op");
+    evdd_operator_reset();
+    reset_errors();
+    EVDD r = evdd_apply(evdd_false(), evdd_false(), evdd_value_add);
+    EXPECT(EVDDISFALSE(r) && g_last_error == BDD_RUNNING,
+           "op lifecycle: apply without a node table is rejected");
+    evdd_operator_done();
+    evdd_operator_done();
+    evdd_operator_reset();
+    EXPECT(g_error_count == 1, "op lifecycle: done and reset when stopped are no-ops");
+
+    EXPECT(evdd_init(64) == 0, "op lifecycle: evdd_init");
+    evdd_value_type t = register_dbl_type();
+    evdd_set_normalization(t, EVDD_NORMALIZE_FIRST_NONZERO);
+    EVDD a = evdd_addref(two_var_sum_operand(t, 0, 1.0, 2.0));
+    EVDD b = evdd_addref(two_var_sum_operand(t, 1, 10.0, 20.0));
+
+    EVDD s1 = evdd_addref(evdd_apply(a, b, evdd_value_add));
+    int ok = 1;
+    for (int x0 = 0; x0 < 2; x0++)
+        for (int x1 = 0; x1 < 2; x1++)
+            ok &= nearly(eval2(s1, x0, x1), (x0 ? 2.0 : 1.0) + (x1 ? 20.0 : 10.0));
+    EXPECT(ok, "op lifecycle: apply add before resizing");
+
+    EXPECT(evdd_operator_resize(1) == 0, "op lifecycle: resize while running (clamped to 2)");
+    EVDD s2 = evdd_apply(a, b, evdd_value_add);
+    EXPECT(s2.node == s1.node && s2.w == s1.w,
+           "op lifecycle: tiny cache gives the same canonical edge");
+    EXPECT(evdd_operator_resize(1000) == 0, "op lifecycle: resize to a larger cache");
+    EVDD s3 = evdd_apply(a, b, evdd_value_add);
+    EXPECT(s3.node == s1.node && s3.w == s1.w,
+           "op lifecycle: larger cache gives the same canonical edge");
+
+    evdd_operator_done();
+    reset_errors();
+    r = evdd_apply(a, b, evdd_value_add);
+    EXPECT(EVDDISFALSE(r) && g_last_error == BDD_RUNNING,
+           "op lifecycle: apply after operator_done is rejected");
+    EXPECT(evdd_operator_init(16) == 0, "op lifecycle: operators restart under a live table");
+    EVDD s4 = evdd_apply(a, b, evdd_value_add);
+    EXPECT(s4.node == s1.node && s4.w == s1.w && evddrefstacktop == 0,
+           "op lifecycle: apply works again after the restart");
+
+    evdd_done();
+    teardown_values();
+
+    /* EvddCache on its own: NULL table, generations, wrap-around, resize. */
+    EvddCache c;
+    memset(&c, 0, sizeof c);
+    EvddCache_reset(&c);
+    EXPECT(c.table == NULL && c.current_generation == 0,
+           "op lifecycle: resetting a cache without a table does nothing");
+    EXPECT(EvddCache_init(&c, 10) == 0 && c.tablesize >= 10 && c.current_generation == 1,
+           "op lifecycle: cache init");
+    EvddCacheData *e = EvddCache_lookup(&c, 12345u);
+    EXPECT(!EvddCache_is_valid(&c, e), "op lifecycle: fresh cache entries are invalid");
+    EvddCache_store(e, &c, 1, 2, 3, 4, 5, 6, 7);
+    EXPECT(EvddCache_is_valid(&c, e) && e->res_node == 6 && e->res_w == 7,
+           "op lifecycle: stored entry is valid");
+    EvddCache_reset(&c);
+    EXPECT(!EvddCache_is_valid(&c, e) && c.current_generation == 2,
+           "op lifecycle: reset invalidates by bumping the generation");
+    c.current_generation = -1;
+    EvddCache_store(e, &c, 1, 2, 3, 4, 5, 6, 7);
+    EXPECT(EvddCache_is_valid(&c, e), "op lifecycle: entry valid at generation -1");
+    EvddCache_reset(&c);
+    EXPECT(c.current_generation == 1 && e->generation == 0 && e->res_node == 0 &&
+               !EvddCache_is_valid(&c, e),
+           "op lifecycle: generation wrap clears the table");
+    EvddCache_store(e, &c, 1, 2, 3, 4, 5, 6, 7);
+    EXPECT(EvddCache_resize(&c, 50) == 0 && c.tablesize >= 50 && c.current_generation == 1,
+           "op lifecycle: cache resize");
+    e = EvddCache_lookup(&c, 12345u);
+    EXPECT(!EvddCache_is_valid(&c, e), "op lifecycle: resize drops old entries");
+    EvddCache_done(&c);
+    EXPECT(c.table == NULL && c.tablesize == 0, "op lifecycle: cache done");
+}
+
+/* Diagram entry points reject bad edges and a stopped kernel. */
+static void test_kernel_argument_checks(void) {
+    printf("\n== kernel argument checks ==\n");
+    teardown_values();
+
+    /* Before evdd_init. */
+    reset_errors();
+    evdd_gbc();
+    EXPECT(g_error_count == 0, "kernel args: gbc before init is a no-op");
+    EXPECT(EVDDISFALSE(evdd_makenode_raw(0, evdd_false(), evdd_false())) &&
+               g_last_error == BDD_RUNNING,
+           "kernel args: makenode_raw before init is rejected");
+    reset_errors();
+    EVDD dummy = {1, EVDD_VALUE_ZERO};
+    EXPECT(EVDDISFALSE(evdd_normalize(dummy)) && g_last_error == BDD_RUNNING,
+           "kernel args: normalize before init is rejected");
+    evdd_done();
+    EXPECT(!evdd_isrunning() && evddnodes == NULL, "kernel args: done before init is a no-op");
+
+    EXPECT(evdd_init(0) == 0 && evddnodesize >= 2 && evddfreenum == evddnodesize - 1,
+           "kernel args: init(0) still allocates the terminal and a free slot");
+    evdd_done();
+
+    EXPECT(evdd_init(64) == 0, "kernel args: evdd_init");
+    evdd_value_type t = register_dbl_type();
+    evdd_set_normalization(t, EVDD_NORMALIZE_FIRST_NONZERO);
+    EVDD live = evdd_addref(two_var_sum_operand(t, 0, 1.0, 2.0));
+    int freenode = evddfreepos;
+    EXPECT(EVDDISFREE(freenode), "kernel args: a free slot to point at");
+
+    EVDD bad[3];
+    bad[0].node = -1;
+    bad[1].node = evddnodesize;
+    bad[2].node = freenode;
+    for (int i = 0; i < 3; i++)
+        bad[i].w = live.w;
+
+    reset_errors();
+    EXPECT(EVDDISFALSE(evdd_apply(live, live, NULL)) && g_last_error == BDD_OP,
+           "kernel args: apply with a NULL op is rejected");
+    int ok = 1;
+    for (int i = 0; i < 3; i++) {
+        reset_errors();
+        ok &= EVDDISFALSE(evdd_apply(bad[i], live, evdd_value_mul)) &&
+              g_last_error == BDD_ILLBDD;
+        reset_errors();
+        ok &= EVDDISFALSE(evdd_apply(live, bad[i], evdd_value_mul)) &&
+              g_last_error == BDD_ILLBDD;
+        reset_errors();
+        ok &= EVDDISFALSE(evdd_normalize(bad[i])) && g_last_error == BDD_ILLBDD;
+    }
+    EXPECT(ok, "kernel args: apply and normalize reject negative, out-of-range and free nodes");
+    EXPECT(evddrefstacktop == 0, "kernel args: rejected calls leave the stack empty");
+
+    /* addref / delref: out of range and free slots (negative ids are not
+     * checked; see the report). */
+    ok = 1;
+    for (int i = 1; i < 3; i++) {
+        reset_errors();
+        ok &= EVDDISFALSE(evdd_addref(bad[i])) && g_last_error == BDD_ILLBDD;
+        reset_errors();
+        ok &= EVDDISFALSE(evdd_delref(bad[i])) && g_last_error == BDD_ILLBDD;
+    }
+    EXPECT(ok && EVDDISFREE(freenode) && evddnodes[freenode].refcou == 0,
+           "kernel args: addref and delref reject out-of-range and free nodes");
+
+    /* Reference counts saturate at MAXREF and then stay pinned. */
+    EVDD pinned = two_var_sum_operand(t, 1, 3.0, 4.0);
+    for (int i = 0; i < EVDD_MAXREF + 5; i++)
+        evdd_addref(pinned);
+    EXPECT(evddnodes[pinned.node].refcou == EVDD_MAXREF, "kernel args: refcou saturates");
+    evdd_delref(pinned);
+    evdd_gbc();
+    EXPECT(evddnodes[pinned.node].refcou == EVDD_MAXREF && !EVDDISFREE(pinned.node),
+           "kernel args: a saturated node ignores delref and survives gbc");
+    EVDD loose = two_var_sum_operand(t, 2, 5.0, 6.0);
+    evdd_delref(loose);
+    EXPECT(evddnodes[loose.node].refcou == 0, "kernel args: delref at zero stays zero");
+
+    /* evdd_unmark clears marks bottom-up and leaves unmarked nodes alone. */
+    EVDD parent = evdd_makenode(3, live, evdd_const(intern_dbl(t, 9.0)));
+    evdd_unmark(parent.node);
+    EXPECT(!EVDDMARKED(parent.node) && !EVDDMARKED(live.node),
+           "kernel args: unmark on an unmarked node is a no-op");
+    EVDDSETMARK(parent.node);
+    EVDDSETMARK(live.node);
+    evdd_unmark(parent.node);
+    EXPECT(!EVDDMARKED(parent.node) && !EVDDMARKED(live.node),
+           "kernel args: unmark clears the node and its children");
+
+    evdd_done();
+    teardown_values();
+}
+
+/* Fill the table with addref'd nodes at fresh levels until no slot is free. */
+static int fill_table(evdd_value_type t, unsigned *level) {
+    EVDD f = evdd_false();
+    EVDD one = unit_const_dbl(t);
+    int made = 0;
+    while (evddfreenum > 0) {
+        evdd_addref(evdd_makenode_raw((*level)++, f, one));
+        made++;
+    }
+    return made;
+}
+
+static void test_node_table_limits(void) {
+    printf("\n== node table limits ==\n");
+    teardown_values();
+    unsigned level = 0;
+
+    /* Limit equal to the current size: the table cannot grow. */
+    EXPECT(evdd_init(8) == 0, "limits: evdd_init");
+    evdd_value_type t = register_dbl_type();
+    int size = evddnodesize;
+    evddmaxnodesize = size;
+    fill_table(t, &level);
+    reset_errors();
+    EVDD over = evdd_makenode_raw(level, evdd_false(), unit_const_dbl(t));
+    EXPECT(EVDDISFALSE(over) && g_last_error == BDD_NODENUM && evddnodesize == size,
+           "limits: full table at its maximum reports BDD_NODENUM");
+    EVDD again = evdd_makenode_raw(0, evdd_false(), unit_const_dbl(t));
+    EXPECT(again.node != EVDD_TRUE_NODE && EVDDLEVEL(again.node) == 0,
+           "limits: existing nodes are still found when the table is full");
+    evdd_done();
+    teardown_values();
+
+    /* Limit a little above the size: grows once, clamped, then stops. */
+    level = 0;
+    EXPECT(evdd_init(10) == 0, "limits: evdd_init");
+    t = register_dbl_type();
+    size = evddnodesize;
+    evddmaxnodesize = size + 3;
+    fill_table(t, &level);
+    reset_errors();
+    /* First overflow grows the table, clamped to the limit. */
+    evdd_addref(evdd_makenode_raw(level++, evdd_false(), unit_const_dbl(t)));
+    EXPECT(g_error_count == 0 && evddnodesize > size && evddnodesize <= evddmaxnodesize,
+           "limits: growth is clamped to the maximum");
+    int grown = evddnodesize;
+    fill_table(t, &level);
+    reset_errors();
+    over = evdd_makenode_raw(level, evdd_false(), unit_const_dbl(t));
+    EXPECT(EVDDISFALSE(over) && g_last_error == BDD_NODENUM && evddnodesize == grown,
+           "limits: no prime fits under the maximum, so BDD_NODENUM");
+    evdd_done();
+    teardown_values();
+
+    /* A large table grows by at most EVDD_DEFAULTMAXNODEINC (50000). */
+    level = 0;
+    EXPECT(evdd_init(50001) == 0, "limits: evdd_init large");
+    t = register_dbl_type();
+    size = evddnodesize;
+    int made = fill_table(t, &level);
+    reset_errors();
+    EVDD extra = evdd_makenode_raw(level, evdd_false(), unit_const_dbl(t));
+    EXPECT(g_error_count == 0 && extra.node != EVDD_TRUE_NODE &&
+               evddnodesize > size && evddnodesize <= size + 50000,
+           "limits: large table grows by at most 50000 nodes, not doubled");
+    EVDD first = evdd_makenode_raw(0, evdd_false(), unit_const_dbl(t));
+    EXPECT(made == size - 1 && first.node != EVDD_TRUE_NODE && EVDDLEVEL(first.node) == 0 &&
+               evddfreenum == evddnodesize - size - 1,
+           "limits: every node survives the resize and rehash");
+    evdd_done();
+    teardown_values();
+}
+
+/* ------------------------------------------------------------------------=
  * main
  * ---------------------------------------------------------------------= */
 
@@ -2395,6 +2842,12 @@ int main(void) {
     test_evdd_apply();
     test_evdd_gates();
     test_evdd_dot();
+    test_value_api_errors();
+    test_value_algebra_edges();
+    test_normalize_max_magnitude_no_abscmp();
+    test_operator_lifecycle();
+    test_kernel_argument_checks();
+    test_node_table_limits();
 
     printf("\n----------------------------------------\n");
     printf("passed=%d failed=%d\n", g_passed, g_failed);
