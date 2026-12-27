@@ -1139,15 +1139,23 @@ static void test_normalize_freeze_second_session(void) {
  * picking CUSTOM for it must fail instead of relabelling it. */
 static void test_custom_needs_custom_callback(void) {
     printf("\n== set CUSTOM with a built-in installed ==\n");
-    evdd_value_type b = register_dbl_type();
-    evdd_set_normalization(b, EVDD_NORMALIZE_LOW);
-    evdd_value_done();
-    reset_errors();
-    evdd_set_normalization(b, EVDD_NORMALIZE_CUSTOM);
-    EXPECT(g_error_count == 1 && g_last_error == BDD_OP &&
-               evdd_value_functions_list[b].strategy == EVDD_NORMALIZE_LOW &&
-               !evdd_value_functions_list[b].strategy_frozen,
-           "set CUSTOM with only a built-in installed is a hard error");
+    const evddNormalizeStrategy builtins[] = {
+        EVDD_NORMALIZE_FIRST_NONZERO, EVDD_NORMALIZE_LOW,
+        EVDD_NORMALIZE_MAX_MAGNITUDE, EVDD_NORMALIZE_L2};
+    bool all_rejected = true;
+    evdd_value_type b = 0;
+    for (evddNormalizeStrategy s : builtins) {
+        b = register_dbl_type();
+        evdd_set_normalization(b, s);
+        evdd_value_done();
+        reset_errors();
+        evdd_set_normalization(b, EVDD_NORMALIZE_CUSTOM);
+        all_rejected = all_rejected && g_error_count == 1 && g_last_error == BDD_OP &&
+                       evdd_value_functions_list[b].strategy == s &&
+                       !evdd_value_functions_list[b].strategy_frozen;
+    }
+    EXPECT(all_rejected,
+           "set CUSTOM with only a built-in installed is a hard error, for each built-in");
 
     reset_errors();
     evdd_register_normalize_function(b, high_unit_norm);
