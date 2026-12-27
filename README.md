@@ -128,7 +128,7 @@ while (circuit.has_next()) {
 }
 ```
 
-Results of extension ops are cached, so within one registry a factory must return ops that compute the same function whenever it gets equal JSON. Different registries never share cached results.
+Results of extension ops are cached. Each op id includes a stamp of the registry, which changes whenever `node_ops` or `binary_ops` is accessed non-const, so ops built before and after a change to the registry never share cached results. A factory must still return ops that compute the same function whenever it gets equal JSON.
 
 `next()` emits `GROUP_BEGIN` / `GROUP_END` / `OP` events preserving group structure. `next_unrolled()` suppresses group events and folds all repeat counts into each `OP`'s `op_repeat`. Call `reset()` before switching between the two.
 

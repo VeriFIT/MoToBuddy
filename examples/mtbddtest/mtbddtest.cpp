@@ -1533,7 +1533,35 @@ static void test_extension_registry_ids() {
     EXPECT(first.id != MTBDD_OPID_NONE && first.id == second.id,
            "equal extension ops of one file share an op id");
 
-    BDD refs[] = {x2, x1, xd, xc, xb, xa, x, i3, i2, i1};
+    /* One registry changed in place, without a copy in between: the change
+     * gives it a new stamp, so the second op is not served the first's
+     * cached result. This holds for a write through operator[] and through
+     * an iterator from the non-const find. */
+    mosf::ExtensionRegistry rg;
+    rg.node_ops["myop"] = swap_op;
+    Op g1 = parse_node_op(node_j, {}, {}, rg);
+    BDD xg1 = bdd_addref(g1(x));
+    rg.node_ops["myop"] = low3_op;
+    Op g2 = parse_node_op(node_j, {}, {}, rg);
+    BDD xg2 = bdd_addref(g2(x));
+    rg.node_ops.find("myop")->second = swap_op;
+    Op g3 = parse_node_op(node_j, {}, {}, rg);
+    BDD xg3 = bdd_addref(g3(x));
+    EXPECT(g1.id != g2.id && g2.id != g3.id && is_pair(xg1, 2, 1) &&
+               is_pair(xg2, 3, 2) && is_pair(xg3, 2, 1),
+           "changing a registry in place takes effect for ops built afterwards");
+
+    /* Reading a registry, or copying it, keeps its stamp: two files parsed
+     * with an unchanged registry share op ids, and so cached results. */
+    const mosf::ExtensionRegistry &rg_const = rg;
+    bool found = rg_const.node_ops.count("myop") == 1 &&
+                 rg_const.node_ops.find("myop") != rg_const.node_ops.end();
+    mosf::MOSFFile f3 = mosf::parse(file_j, rg);
+    mosf::MOSFFile f4 = mosf::parse(file_j, rg);
+    EXPECT(found && f3.next().op.id == g3.id && f4.next().op.id == g3.id,
+           "an unchanged registry and its copies share op ids");
+
+    BDD refs[] = {xg3, xg2, xg1, x2, x1, xd, xc, xb, xa, x, i3, i2, i1};
     for (BDD n : refs)
         bdd_delref(n);
     teardown();

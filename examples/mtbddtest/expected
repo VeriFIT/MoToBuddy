@@ -220,6 +220,8 @@ PASS: a node op of one registry does not get the other's cached result
 PASS: a binary op of one registry does not get the other's cached result
 PASS: remapping a type name between two files takes effect
 PASS: equal extension ops of one file share an op id
+PASS: changing a registry in place takes effect for ops built afterwards
+PASS: an unchanged registry and its copies share op ids
 
 == combinators: work linear in nodes on the parity function ==
 PASS: parity: X on the last variable flips the parity
@@ -248,5 +250,5 @@ PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
 ----------------------------------------
-passed=167 failed=0 xfailed=0
+passed=169 failed=0 xfailed=0
 All tests passed.
