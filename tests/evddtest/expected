@@ -271,7 +271,10 @@ PASS: a new session may choose another strategy
 
 == set CUSTOM with a built-in installed ==
 Error: missing callbacks for normalization strategy on type 0
-PASS: set CUSTOM with only a built-in installed is a hard error
+Error: missing callbacks for normalization strategy on type 1
+Error: missing callbacks for normalization strategy on type 2
+Error: missing callbacks for normalization strategy on type 3
+PASS: set CUSTOM with only a built-in installed is a hard error, for each built-in
 PASS: set CUSTOM after registering a callback is accepted
 
 == set_normalization missing callbacks ==
