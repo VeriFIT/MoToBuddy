@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace mosf {
@@ -38,35 +39,80 @@ using json = nlohmann::json;
  * treated as NodeOp. Registering the same name in both maps is undefined.
  *
  * Results of extension ops are cached (see "Operation identity" in
- * mtbddop.h). Within one registry, equal JSON must therefore give ops that
- * compute the same function: a factory must not depend on state that changes
- * between calls. Different registries never share cached results, and parse()
- * and load() work on a copy, so a type name may be remapped between files.
+ * mtbddop.h), so the op id of an extension op names the registry contents
+ * it was built from: every non-const access to node_ops or binary_ops gives
+ * that map a new stamp, and ops built before and after never share cached
+ * results. A copy keeps the stamps, since it maps every name to the same
+ * factory. What cannot be checked: equal JSON must give ops that compute the
+ * same function, so a factory must not depend on state that changes between
+ * calls, and a reference or iterator into a map must not be written through
+ * after ops have been built (the stamp changes when it is obtained).
  * ---------------------------------------------------------------------- */
 
-/** Number unique to one registry object. A copy gets a new one, because
- *  either object may be changed afterwards. */
-class RegistryId {
-    static int next() {
-        static int last = 0;
-        return ++last;
+namespace detail {
+/** A stamp no registry map has had before in this process. */
+inline unsigned long long next_registry_stamp() {
+    static unsigned long long last = 0;
+    return ++last;
+}
+} // namespace detail
+
+/** Name -> factory map that records changes. It offers the usual
+ *  unordered_map members; each non-const one sets a new stamp, because the
+ *  caller may change the map through it. Const members keep the stamp. */
+template <class Factory>
+class FactoryMap {
+    using Map = std::unordered_map<std::string, Factory>;
+    Map map_;
+    unsigned long long stamp_ = detail::next_registry_stamp();
+
+    Map& changed() {
+        stamp_ = detail::next_registry_stamp();
+        return map_;
     }
-    int value = next();
 
 public:
-    RegistryId() = default;
-    RegistryId(const RegistryId&) {}
-    RegistryId& operator=(const RegistryId&) {
-        value = next();
-        return *this;
+    using key_type       = std::string;
+    using mapped_type    = Factory;
+    using value_type     = typename Map::value_type;
+    using size_type      = typename Map::size_type;
+    using iterator       = typename Map::iterator;
+    using const_iterator = typename Map::const_iterator;
+
+    /** Identifies the current contents; part of the op id of extension ops. */
+    unsigned long long stamp() const { return stamp_; }
+
+    Factory& operator[](const std::string& name) { return changed()[name]; }
+    Factory& at(const std::string& name) { return changed().at(name); }
+    const Factory& at(const std::string& name) const { return map_.at(name); }
+
+    iterator       find(const std::string& name) { return changed().find(name); }
+    const_iterator find(const std::string& name) const { return map_.find(name); }
+    size_type      count(const std::string& name) const { return map_.count(name); }
+
+    iterator       begin() { return changed().begin(); }
+    iterator       end() { return changed().end(); }
+    const_iterator begin() const { return map_.begin(); }
+    const_iterator end() const { return map_.end(); }
+    const_iterator cbegin() const { return map_.cbegin(); }
+    const_iterator cend() const { return map_.cend(); }
+
+    template <class... Args>
+    std::pair<iterator, bool> emplace(Args&&... args) {
+        return changed().emplace(std::forward<Args>(args)...);
     }
-    int get() const { return value; }
+    std::pair<iterator, bool> insert(const value_type& v) { return changed().insert(v); }
+    size_type erase(const std::string& name) { return changed().erase(name); }
+    iterator  erase(const_iterator pos) { return changed().erase(pos); }
+    void      clear() { changed().clear(); }
+
+    size_type size() const { return map_.size(); }
+    bool      empty() const { return map_.empty(); }
 };
 
 struct ExtensionRegistry {
-    std::unordered_map<std::string, std::function<NodeOp      (const json&)>> node_ops;
-    std::unordered_map<std::string, std::function<BinaryNodeOp(const json&)>> binary_ops;
-    RegistryId id;  ///< Part of the op id of every extension op.
+    FactoryMap<std::function<NodeOp      (const json&)>> node_ops;
+    FactoryMap<std::function<BinaryNodeOp(const json&)>> binary_ops;
 };
 
 /* -------------------------------------------------------------------------
@@ -117,12 +163,13 @@ int resolve_target(const json& j, const VarMap& vars) {
     throw std::runtime_error("Target must have \"level\" or \"var\"");
 }
 
-/* Id of an extension op: its registry, which decides what the type name
- * means, and its canonical JSON, which is all a factory sees. */
+/* Id of an extension op: the registry contents, which decide what the type
+ * name means, and its canonical JSON, which is all a factory sees. */
 inline int extension_op_id(const ExtensionRegistry& reg, const char* tag,
                            const json& j) {
-    return mtbdd_opid_intern_str("mosf:" + std::to_string(reg.id.get()) + ":" +
-                                 tag + ":" + j.dump());
+    return mtbdd_opid_intern_str("mosf:" + std::to_string(reg.node_ops.stamp()) +
+                                 "." + std::to_string(reg.binary_ops.stamp()) +
+                                 ":" + tag + ":" + j.dump());
 }
 
 /* ---- forward declarations ------------------------------------------------ */
