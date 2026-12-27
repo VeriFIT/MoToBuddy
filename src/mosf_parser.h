@@ -369,8 +369,8 @@ Op parse_node_op(const json& j, const DefMap& defs, const VarMap& vars,
             BinOp bin = parse_binary_op(action_j, defs, vars, reg);
             Op wrapped(mtbdd_opid_intern(MTBDD_OPK_WRAP_BINARY, {}, {bin.id}),
                        [bin](BDD node) -> BDD {
-                auto [new_L, new_R] = bin(LOW(node), HIGH(node));
-                return bdd_makenode(LEVEL(node), new_L, new_R);
+                BDDPair res = bin(LOW(node), HIGH(node));
+                return bdd_makenode(LEVEL(node), res.first, res.second);
             });
             return mtbdd_with_traverse_to(target, wrapped, pref, action_on);
         } else {
@@ -433,16 +433,16 @@ BinOp parse_binary_op(const json& j, const DefMap& defs, const VarMap& vars,
 VarMap parse_vars(const json& j) {
     VarMap vars;
     if (!j.contains("vars")) return vars;
-    for (auto& [name, val] : j["vars"].items())
-        vars[name] = val.get<int>();
+    for (const auto& item : j["vars"].items())
+        vars[item.key()] = item.value().get<int>();
     return vars;
 }
 
 DefMap parse_defs(const json& j, const VarMap& vars, const ExtensionRegistry& reg) {
     DefMap defs;
     if (!j.contains("defs")) return defs;
-    for (auto& [name, val] : j["defs"].items())
-        defs[name] = parse_swap_param(val, defs, vars, reg);
+    for (const auto& item : j["defs"].items())
+        defs[item.key()] = parse_swap_param(item.value(), defs, vars, reg);
     return defs;
 }
 
