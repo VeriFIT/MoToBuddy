@@ -462,6 +462,112 @@ PASS: dot hide0: weight 4 kept
 PASS: dot hide0: no zero-weight low edge
 PASS: dot hide0: 1-terminal kept
 
+== value API argument errors ==
+Error: invalid value type 1 passed to evdd_register_cell_function.
+Error: invalid value type 1 passed to evdd_register_compare_function.
+Error: invalid value type 1 passed to evdd_register_free_function.
+Error: invalid value type 1 passed to evdd_register_to_str_function.
+Error: invalid value type 1 passed to evdd_register_mul_function.
+Error: invalid value type 1 passed to evdd_register_div_function.
+Error: invalid value type 1 passed to evdd_register_add_function.
+Error: invalid value type 1 passed to evdd_register_sub_function.
+Error: invalid value type 1 passed to evdd_register_is_zero_function.
+Error: invalid value type 1 passed to evdd_register_is_one_function.
+Error: invalid value type 1 passed to evdd_register_abs_cmp_function.
+Error: invalid value type 1 passed to evdd_register_abs_sq_function.
+Error: invalid value type 1 passed to evdd_register_sqrt_function.
+Error: invalid value type 1 passed to evdd_set_normalization.
+PASS: api errors: every register_* and set_normalization rejects an unknown type
+PASS: api errors: no type was created by the rejected calls
+Error: invalid value type 1 passed to evdd_value_intern.
+PASS: api errors: intern with an unknown type returns ZERO and stores nothing
+PASS: api errors: the payload is freed without another type's free callback
+Error: missing callbacks for normalization strategy on type 0
+PASS: api errors: unknown normalization strategy is rejected
+PASS: api errors: a valid strategy is still accepted afterwards
+
+== value algebra edge cases ==
+PASS: algebra edges: unit of ZERO is ZERO
+PASS: algebra edges: unit_from_pair of two zeros is ZERO
+PASS: algebra edges: unit_from_pair falls back to the second weight
+PASS: algebra edges: a - 0 returns a itself
+PASS: algebra edges: 3 - 2 = 1
+Error: mixed EVDD value types 1 and 2
+PASS: algebra edges: mixed-type div is reported and gives ZERO
+Error: mixed EVDD value types 1 and 2
+PASS: algebra edges: mixed-type sub is reported and gives ZERO
+PASS: algebra edges: mul without a mul callback is reported
+PASS: algebra edges: the is_one short-cut needs no mul callback
+PASS: algebra edges: value gbc frees an unreferenced id
+PASS: algebra edges: a dead id is neither zero nor one
+PASS: algebra edges: a dead id has no payload and reports type 0
+PASS: algebra edges: mul of two dead ids is ZERO, not a mixed-type error
+PASS: algebra edges: values in the extreme cells still uniquify
+PASS: algebra edges: compare still separates values sharing an extreme cell
+PASS: algebra edges: without hash or compare, equal payloads are not merged
+
+== max magnitude without abs_cmp ==
+PASS: max mag no abscmp: evdd_init
+PASS: max mag no abscmp: with abs_cmp the larger weight is factored out
+PASS: max mag no abscmp: without abs_cmp the low weight is factored out
+
+== operator lifecycle ==
+PASS: op lifecycle: resize before init starts the operators
+PASS: op lifecycle: a second operator_init is a no-op
+PASS: op lifecycle: apply without a node table is rejected
+PASS: op lifecycle: done and reset when stopped are no-ops
+PASS: op lifecycle: evdd_init
+PASS: op lifecycle: apply add before resizing
+PASS: op lifecycle: resize while running (clamped to 2)
+PASS: op lifecycle: tiny cache gives the same canonical edge
+PASS: op lifecycle: resize to a larger cache
+PASS: op lifecycle: larger cache gives the same canonical edge
+Error: EVDD operators not initialized
+PASS: op lifecycle: apply after operator_done is rejected
+PASS: op lifecycle: operators restart under a live table
+PASS: op lifecycle: apply works again after the restart
+PASS: op lifecycle: resetting a cache without a table does nothing
+PASS: op lifecycle: cache init
+PASS: op lifecycle: fresh cache entries are invalid
+PASS: op lifecycle: stored entry is valid
+PASS: op lifecycle: reset invalidates by bumping the generation
+PASS: op lifecycle: entry valid at generation -1
+PASS: op lifecycle: generation wrap clears the table
+PASS: op lifecycle: cache resize
+PASS: op lifecycle: resize drops old entries
+PASS: op lifecycle: cache done
+
+== kernel argument checks ==
+PASS: kernel args: gbc before init is a no-op
+PASS: kernel args: makenode_raw before init is rejected
+PASS: kernel args: normalize before init is rejected
+PASS: kernel args: done before init is a no-op
+PASS: kernel args: init(0) still allocates the terminal and a free slot
+PASS: kernel args: evdd_init
+PASS: kernel args: a free slot to point at
+Error: NULL operation passed to evdd_apply
+Error: NULL operation passed to evdd_apply
+PASS: kernel args: apply with a NULL op is rejected
+PASS: kernel args: apply and normalize reject negative, out-of-range and free nodes
+PASS: kernel args: rejected calls leave the stack empty
+PASS: kernel args: addref and delref reject out-of-range and free nodes
+PASS: kernel args: refcou saturates
+PASS: kernel args: a saturated node ignores delref and survives gbc
+PASS: kernel args: delref at zero stays zero
+PASS: kernel args: unmark on an unmarked node is a no-op
+PASS: kernel args: unmark clears the node and its children
+
+== node table limits ==
+PASS: limits: evdd_init
+PASS: limits: full table at its maximum reports BDD_NODENUM
+PASS: limits: existing nodes are still found when the table is full
+PASS: limits: evdd_init
+PASS: limits: growth is clamped to the maximum
+PASS: limits: no prime fits under the maximum, so BDD_NODENUM
+PASS: limits: evdd_init large
+PASS: limits: large table grows by at most 50000 nodes, not doubled
+PASS: limits: every node survives the resize and rehash
+
 ----------------------------------------
-passed=341 failed=0
+passed=414 failed=0
 All tests passed.
