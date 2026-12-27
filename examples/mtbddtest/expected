@@ -251,6 +251,83 @@ PASS: DOUBLEVAL: 25000 distinct terminals intern and round-trip
 PASS: DOUBLEVAL: terminals rebuilt after garbage collection keep their values
 PASS: DOUBLEVAL: apply adds values along every path
 
+== terminal registration errors and edge cases ==
+Error: invalid terminal type 2 passed to mtbdd_register_hash_function.
+PASS: register_hash_function rejects an unknown type
+Error: invalid terminal type 2 passed to mtbdd_register_compare_function.
+PASS: register_compare_function rejects an unknown type
+Error: invalid terminal type 2 passed to mtbdd_register_free_function.
+PASS: register_free_function rejects an unknown type
+Error: invalid terminal type 2 passed to mtbdd_register_to_str_function.
+PASS: register_to_str_function rejects an unknown type
+PASS: a rejected registration leaves the existing types working
+Error: No compare function defined for CUSTOM type 2
+PASS: maketerminal of a type without compare reports BDD_OP and frees the value
+Missing custom compare for type 0.
+PASS: apply on a type whose compare was removed reports BDD_OP
+PASS: apply works again once the compare is restored
+PASS: an apply operation returning NULL gives the constant 0
+PASS: delete_terminal ignores NULL and internal nodes
+PASS: set_decision rewires LOW/HIGH in place and returns the node
+PASS: delete_terminal ignores a slot with an unknown type or index
+PASS: delete_terminal twice frees the value once
+Error: trying to get terminal value of non-terminal node 8 with level 0, high 7, low 6
+PASS: getTerminalValue on an internal node reports BDD_OP
+XFAIL: getTerminalValue on an internal node returns NULL after the error
+Error: trying to get terminal value of non-terminal node BddNode 0 with level 0, high 7, low 6
+PASS: getvaluep on an internal node reports BDD_OP
+XFAIL: getvaluep on an internal node returns NULL after the error
+PASS: insertvalue in the INTVAL domain returns -1
+PASS: findterminal in the INTVAL domain skips terminals without a table slot
+PASS: CHARVAL: maketerminal and insertvalue return -1
+PASS: CHARVAL: terminal values read as NULL
+PASS: CHARVAL: hash_gbc puts every value in one bucket
+PASS: delete_terminal in CHARVAL leaves the node alone
+Missing custom compare for type 1.
+XFAIL: apply(true, true) with one registered type gives a leaf of that type
+
+== terminals across GC and table growth ==
+PASS: LONGVAL: GC frees dead terminals, live ones stay interned
+PASS: DOUBLEVAL: GC frees dead terminals, live ones stay interned
+PASS: CUSTOM leaves are found among internal nodes in shared buckets
+PASS: CUSTOM value table grows past its initial size
+PASS: CUSTOM: GC after growth keeps live leaves and reuses freed slots
+
+== guarded ops that never flag a valid result ==
+PASS: apply_guarded uses op at a leaf pair even if flagged invalid
+PASS: apply_guarded_param uses op at a leaf pair even if flagged invalid
+PASS: apply_unary_guarded uses op at a leaf even if flagged invalid
+PASS: operation_guarded collapses the virtual node of a leaf
+PASS: operation_guarded collapses the virtual node above a skipped level
+Error: NULL operation passed to mtbdd_operation.
+PASS: operation_param with a NULL operation reports BDD_OP
+
+== mtbdd_ite: level orderings ==
+PASS: ite: f, g, h on one level
+PASS: ite: f = g above h
+PASS: ite: f = g below h
+PASS: ite: f = h above g
+PASS: ite: h above f above g
+PASS: ite: g above f above h
+PASS: ite: h above g above f
+XFAIL: ite(x0, g, h) with leaf g, h selects g where x0 = 1
+XFAIL: ite(x0 & x1, g, h) with leaf g, h depends on x1
+
+== local cache registry ==
+PASS: registry starts empty
+PASS: stored entry is valid
+PASS: GC resets every registered cache
+PASS: an unregistered cache is no longer reset, the others still are
+PASS: resize_all sizes registered caches to newsize/16, at least 1024
+PASS: registry is empty after unregistering all
+
+== lockstep: one-sided descent ==
+PASS: lockstep_to(1, exchange, L) on two leaves exchanges them
+PASS: lockstep_to(1, exchange, L) on a node at the target and a leaf
+PASS: lockstep_to(1, exchange, R) on two leaves exchanges them
+PASS: lockstep_to(1, exchange, R) on a node at the target and a leaf
+XFAIL: lockstep_to with descent L from roots above the target terminates
+
 ----------------------------------------
-passed=171 failed=0 xfailed=0
+passed=220 failed=0 xfailed=6
 All tests passed.
