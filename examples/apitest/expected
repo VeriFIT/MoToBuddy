@@ -353,4 +353,204 @@ PASS: swap counter counts exactly when statistics are compiled in
 PASS: a session without variables ends cleanly after one with variables
 PASS: the next session gets fresh variables
 
-Summary: 314 passed, 0 failed
+== not running ==
+PASS: no session is running
+PASS: fdd_extdomain without a session
+PASS: fdd_overlapdomain without a session
+PASS: fdd_domainnum without a session
+PASS: fdd_domainsize without a session
+PASS: fdd_varnum without a session
+PASS: fdd_vars without a session
+PASS: fdd_ithvar without a session
+PASS: fdd_ithset without a session
+PASS: fdd_domain without a session
+PASS: fdd_equals without a session
+PASS: fdd_makeset without a session
+PASS: fdd_scanset without a session
+PASS: fdd_intaddvarblock without a session
+PASS: fdd_setpair without a session
+PASS: fdd_setpairs without a session
+PASS: fdd_fprintset without a session prints nothing
+
+== kernel limits ==
+PASS: bdd_init twice is BDD_RUNNING
+PASS: setvarnum(0) is BDD_RANGE
+PASS: setvarnum to the current count is a no-op
+PASS: extvarnum(-1) is BDD_RANGE
+PASS: setmaxincrease(-1) is BDD_SIZE
+PASS: bdd_var, bdd_low and bdd_high of a terminal are BDD_ILLBDD
+PASS: C bdd_imp
+PASS: C bdd_biimp
+PASS: setmaxnodenum(1499), a prime as table sizes are
+PASS: exceeding the node limit is BDD_NODENUM
+PASS: the table grew up to the limit and no further
+PASS: lifting the node limit
+PASS: after clear_error the same function builds
+PASS: a generous node limit
+PASS: sifting under a node limit finds the interleaved order
+PASS: setvarnum beyond the node limit fails and keeps the old count
+PASS: setvarnum succeeds once the limit is lifted
+PASS: reorder_gain before any reordering is 0
+PASS: default error handler exits with the error number
+PASS: default error handler prints the message on stderr
+
+== operations restarted by automatic reordering ==
+PASS: restrict restarted after an automatic reordering
+PASS: restrict gives the right result after the restart
+PASS: constrain restarted after an automatic reordering
+PASS: constrain gives the right result after the restart
+PASS: simplify restarted after an automatic reordering
+PASS: simplify gives the right result after the restart
+PASS: compose restarted after an automatic reordering
+PASS: compose gives the right result after the restart
+PASS: veccompose restarted after an automatic reordering
+PASS: veccompose gives the right result after the restart
+PASS: replace restarted after an automatic reordering
+PASS: replace gives the right result after the restart
+PASS: exist restarted after an automatic reordering
+PASS: exist gives the right result after the restart
+PASS: forall restarted after an automatic reordering
+PASS: forall gives the right result after the restart
+PASS: unique restarted after an automatic reordering
+PASS: unique gives the right result after the restart
+PASS: appex restarted after an automatic reordering
+PASS: appex gives the right result after the restart
+PASS: appall restarted after an automatic reordering
+PASS: appall gives the right result after the restart
+PASS: appuni restarted after an automatic reordering
+PASS: appuni gives the right result after the restart
+PASS: restrict under the default reorder handler
+PASS: default reorder handler reports start and end
+
+== reordering extras ==
+PASS: reorder_probe(NULL) returns the current probe without changing it
+PASS: var2level out of range is BDD_VAR
+PASS: level2var out of range is BDD_VAR
+PASS: swapping a variable with itself is a no-op
+PASS: addvarblock over variables that are not adjacent in the order is BDD_VARBLK
+PASS: scanset lists variables in level order
+PASS: addvarblock with the variables in reverse order
+PASS: addvarblock of the empty set is BDD_VARBLK
+PASS: addvarblock of an invalid BDD is BDD_ILLBDD
+PASS: addvarblock overlapping a block is BDD_VARBLK
+PASS: intaddvarblock with a bad variable is BDD_VAR
+PASS: block 3..4
+PASS: block 6..7
+PASS: block 0..3 cuts block 3..4: BDD_VARBLK
+PASS: block 0..4 encloses two blocks that have a successor
+PASS: blocks 5 and 8..11
+PASS: swapvar with blocks is BDD_VARBLK
+PASS: setvarorder with blocks is BDD_VARBLK
+PASS: fprintorder names the enclosing block through the block hook
+PASS: reorder_verbose returns the old level
+PASS: verbose reordering prints "Win2 start" and keeps f
+PASS: verbose reordering prints "Win2ite start" and keeps f
+PASS: verbose reordering prints "Win3 start" and keeps f
+PASS: verbose reordering prints "Win3ite start" and keeps f
+PASS: verbose reordering prints "Sift B" and keeps f
+PASS: verbose reordering prints "Reorder 1" and keeps f
+PASS: verbose reordering prints "Random order" and keeps f
+PASS: verbose sifting without a block hook prints block numbers
+PASS: two top-level blocks
+PASS: win3 with two blocks keeps f
+PASS: win3ite with two blocks keeps f
+
+== operator and printing extras ==
+PASS: shared-node example has three nodes
+PASS: varprofile counts a shared node once
+PASS: fprintdot prints a shared node once
+PASS: fprintdot uses the file hook
+PASS: fprinttable uses the file hook
+PASS: fprintall uses the file hook
+PASS: fprinttable of a constant prints only the root
+PASS: printall prints the same table to stdout
+PASS: printtable prints the root and three nodes
+PASS: printdot prints to stdout
+PASS: bddtable stream format uses the stream hook
+PASS: bdddot stream format uses the stream hook
+PASS: bddtable of a constant prints only the root
+PASS: bddall stream format uses the stream hook
+PASS: replacing a variable by one already in the BDD is BDD_REPLACE
+PASS: compose on a bad variable is BDD_VAR
+PASS: satoneset with a non-constant polarity is BDD_ILLBDD
+PASS: satcountlnset over the empty set is 0
+PASS: unique over the empty set is the identity
+PASS: appex over the empty set is apply
+PASS: appall over the empty set is apply
+PASS: appuni over the empty set is apply
+PASS: appex over a variable that does not occur
+PASS: fnsave to an unwritable path is BDD_FILE
+
+== fdd extras ==
+PASS: first domain
+PASS: the domain table grows for two more
+PASS: and grows again
+PASS: the last domain is usable
+PASS: overlapdomain with a bad domain is BDD_VAR
+PASS: domainsize of a bad domain is BDD_VAR
+PASS: scanvar of a bad domain is BDD_VAR
+PASS: scanallvar of false is NULL
+PASS: ithset of a bad domain is BDD_VAR
+PASS: domain of a bad domain is BDD_VAR
+PASS: equals with a bad domain is BDD_VAR
+PASS: makeset with a bad domain is BDD_VAR
+PASS: fdd_intaddvarblock with first > last
+PASS: fdd_scanset of an invalid BDD is BDD_ILLBDD
+PASS: fdd_setpair with a bad domain is BDD_VAR
+PASS: fdd_setpairs with a bad domain is BDD_VAR
+PASS: fdd_setpairs stops at a pair of domains with different widths
+PASS: fdd_fprintset lists every value of a partly fixed domain
+PASS: fdd_fprintset of the constants
+PASS: fddset stream format lists every value
+
+== pairs extras ==
+PASS: setpair on a NULL pair is a no-op
+PASS: setbddpair on a NULL pair is a no-op
+PASS: setpairs on a NULL pair is a no-op
+PASS: C setbddpairs on a NULL pair is a no-op
+PASS: C++ setbddpairs on a NULL pair is a no-op
+PASS: setpair to a bad variable is BDD_VAR
+PASS: setpairs stops at a bad variable
+PASS: C++ setbddpairs stops at a bad variable
+PASS: C++ setbddpairs swaps two variables
+PASS: the remaining pair still works
+PASS: new variables are mapped to themselves
+PASS: new variables can be renamed
+
+== bvec extras ==
+PASS: C bvec_map1 negates every bit
+PASS: C bvec_map2 ands bitwise
+PASS: C bvec_map3 selects bitwise with ite
+PASS: C bvec_map2 with mismatched widths is BVEC_SIZE
+PASS: C bvec_map3 with mismatched widths is BVEC_SIZE
+PASS: bvec_addref returns the same vector
+PASS: bits survive a gbc while referenced
+PASS: copy of an empty vector is empty
+PASS: arithmetic on an empty vector is empty
+PASS: shifts of or by an empty vector are empty
+PASS: comparisons with an empty vector are false
+PASS: empty vectors raise no error
+PASS: sub with mismatched widths is BVEC_SIZE
+PASS: ite with mismatched widths is BVEC_SIZE
+PASS: lth with mismatched widths is BVEC_SIZE
+PASS: lte with mismatched widths is BVEC_SIZE
+PASS: div with mismatched widths is BVEC_SIZE
+PASS: div of empty vectors is BVEC_SIZE
+PASS: shlfixed by -1 is BVEC_SHIFT
+PASS: shrfixed by -1 is BVEC_SHIFT
+PASS: C++ bvec_map2 with mismatched widths is BVEC_SIZE
+PASS: C++ bvec_map3 with mismatched widths is BVEC_SIZE
+PASS: bvec_val of a non-constant vector is 0
+
+== load headers ==
+PASS: lines before @, comments and stray lines in the header are skipped
+PASS: %Nodes 0 on a non-constant BDD still loads
+PASS: %Name without a value is BDD_FORMAT
+PASS: %Nodes without a value is BDD_FORMAT
+PASS: a bad %Root is BDD_FORMAT
+PASS: a short %Ordering is BDD_FORMAT
+PASS: a negative variable in a node line is BDD_FORMAT
+PASS: a load that fails in the node section leaves the root false
+PASS: 900 forward references are resolved
+
+Summary: 496 passed, 0 failed
