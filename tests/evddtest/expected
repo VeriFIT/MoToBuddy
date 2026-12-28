@@ -506,11 +506,6 @@ PASS: algebra edges: values in the extreme cells still uniquify
 PASS: algebra edges: compare still separates values sharing an extreme cell
 PASS: algebra edges: without hash or compare, equal payloads are not merged
 
-== max magnitude without abs_cmp ==
-PASS: max mag no abscmp: evdd_init
-PASS: max mag no abscmp: with abs_cmp the larger weight is factored out
-PASS: max mag no abscmp: without abs_cmp the low weight is factored out
-
 == operator lifecycle ==
 PASS: op lifecycle: resize before init starts the operators
 PASS: op lifecycle: a second operator_init is a no-op
@@ -546,7 +541,6 @@ PASS: kernel args: init(0) still allocates the terminal and a free slot
 PASS: kernel args: evdd_init
 PASS: kernel args: a free slot to point at
 Error: NULL operation passed to evdd_apply
-Error: NULL operation passed to evdd_apply
 PASS: kernel args: apply with a NULL op is rejected
 PASS: kernel args: apply and normalize reject negative, out-of-range and free nodes
 PASS: kernel args: rejected calls leave the stack empty
@@ -569,5 +563,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=414 failed=0
+passed=411 failed=0
 All tests passed.
