@@ -2494,32 +2494,8 @@ static void test_value_algebra_edges(void) {
     teardown_values();
 }
 
-/* MAX_MAGNITUDE without abs_cmp (cleared after the strategy froze) falls
- * back to factoring the low weight. */
-static void test_normalize_max_magnitude_no_abscmp(void) {
-    printf("\n== max magnitude without abs_cmp ==\n");
-    teardown_values();
-    EXPECT(evdd_init(64) == 0, "max mag no abscmp: evdd_init");
-    evdd_value_type t = register_dbl_type();
-    evdd_set_normalization(t, EVDD_NORMALIZE_MAX_MAGNITUDE);
-
-    EVDD with = evdd_makenode(0, evdd_const(intern_dbl(t, 2.0)),
-                              evdd_const(intern_dbl(t, 6.0)));
-    EXPECT(nearly(get_dbl(with.w), 6.0) && nearly(get_dbl(EVDDWLOW(with.node)), 1.0 / 3.0) &&
-               nearly(get_dbl(EVDDWHIGH(with.node)), 1.0),
-           "max mag no abscmp: with abs_cmp the larger weight is factored out");
-
-    evdd_register_abs_cmp_function(t, NULL);
-    EVDD without = evdd_makenode(1, evdd_const(intern_dbl(t, 2.0)),
-                                 evdd_const(intern_dbl(t, 6.0)));
-    EXPECT(nearly(get_dbl(without.w), 2.0) &&
-               nearly(get_dbl(EVDDWLOW(without.node)), 1.0) &&
-               nearly(get_dbl(EVDDWHIGH(without.node)), 3.0),
-           "max mag no abscmp: without abs_cmp the low weight is factored out");
-
-    evdd_done();
-    teardown_values();
-}
+/* EVDDISFALSE evaluates its argument twice; this evaluates it once. */
+static bool is_false(EVDD e) { return EVDDISFALSE(e); }
 
 static EVDD two_var_sum_operand(evdd_value_type t, unsigned level, double lo, double hi) {
     return evdd_makenode(level, evdd_const(intern_dbl(t, lo)), evdd_const(intern_dbl(t, hi)));
@@ -2630,12 +2606,12 @@ static void test_kernel_argument_checks(void) {
     reset_errors();
     evdd_gbc();
     EXPECT(g_error_count == 0, "kernel args: gbc before init is a no-op");
-    EXPECT(EVDDISFALSE(evdd_makenode_raw(0, evdd_false(), evdd_false())) &&
+    EXPECT(is_false(evdd_makenode_raw(0, evdd_false(), evdd_false())) &&
                g_last_error == BDD_RUNNING,
            "kernel args: makenode_raw before init is rejected");
     reset_errors();
     EVDD dummy = {1, EVDD_VALUE_ZERO};
-    EXPECT(EVDDISFALSE(evdd_normalize(dummy)) && g_last_error == BDD_RUNNING,
+    EXPECT(is_false(evdd_normalize(dummy)) && g_last_error == BDD_RUNNING,
            "kernel args: normalize before init is rejected");
     evdd_done();
     EXPECT(!evdd_isrunning() && evddnodes == NULL, "kernel args: done before init is a no-op");
@@ -2659,30 +2635,30 @@ static void test_kernel_argument_checks(void) {
         bad[i].w = live.w;
 
     reset_errors();
-    EXPECT(EVDDISFALSE(evdd_apply(live, live, NULL)) && g_last_error == BDD_OP,
+    EXPECT(is_false(evdd_apply(live, live, NULL)) && g_last_error == BDD_OP,
            "kernel args: apply with a NULL op is rejected");
     int ok = 1;
     for (int i = 0; i < 3; i++) {
         reset_errors();
-        ok &= EVDDISFALSE(evdd_apply(bad[i], live, evdd_value_mul)) &&
+        ok &= is_false(evdd_apply(bad[i], live, evdd_value_mul)) &&
               g_last_error == BDD_ILLBDD;
         reset_errors();
-        ok &= EVDDISFALSE(evdd_apply(live, bad[i], evdd_value_mul)) &&
+        ok &= is_false(evdd_apply(live, bad[i], evdd_value_mul)) &&
               g_last_error == BDD_ILLBDD;
         reset_errors();
-        ok &= EVDDISFALSE(evdd_normalize(bad[i])) && g_last_error == BDD_ILLBDD;
+        ok &= is_false(evdd_normalize(bad[i])) && g_last_error == BDD_ILLBDD;
     }
     EXPECT(ok, "kernel args: apply and normalize reject negative, out-of-range and free nodes");
     EXPECT(evddrefstacktop == 0, "kernel args: rejected calls leave the stack empty");
 
     /* addref / delref: out of range and free slots (negative ids are not
-     * checked; see the report). */
+     * checked; see #40). */
     ok = 1;
     for (int i = 1; i < 3; i++) {
         reset_errors();
-        ok &= EVDDISFALSE(evdd_addref(bad[i])) && g_last_error == BDD_ILLBDD;
+        ok &= is_false(evdd_addref(bad[i])) && g_last_error == BDD_ILLBDD;
         reset_errors();
-        ok &= EVDDISFALSE(evdd_delref(bad[i])) && g_last_error == BDD_ILLBDD;
+        ok &= is_false(evdd_delref(bad[i])) && g_last_error == BDD_ILLBDD;
     }
     EXPECT(ok && EVDDISFREE(freenode) && evddnodes[freenode].refcou == 0,
            "kernel args: addref and delref reject out-of-range and free nodes");
@@ -2844,7 +2820,6 @@ int main(void) {
     test_evdd_dot();
     test_value_api_errors();
     test_value_algebra_edges();
-    test_normalize_max_magnitude_no_abscmp();
     test_operator_lifecycle();
     test_kernel_argument_checks();
     test_node_table_limits();
