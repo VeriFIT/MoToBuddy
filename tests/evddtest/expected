@@ -493,6 +493,9 @@ PASS: same pointer twice is not freed (cell index)
 PASS: an equal copy is still freed (cell index)
 PASS: an id of 2^31 or more is unknown
 PASS: an id of 2^31 or more is unknown
+PASS: a node with a zero weight survives evdd_value_gbc
+PASS: a collected id is unknown
+PASS: an id without a value table is unknown
 
 == evdd gate-style ==
 PASS: gates: evdd_init
@@ -626,5 +629,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=451 failed=0
+passed=454 failed=0
 All tests passed.

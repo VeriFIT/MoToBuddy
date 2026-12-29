@@ -2131,6 +2131,7 @@ static void test_normalize_freezes_algebra(void) {
     evdd_set_normalization(t, EVDD_NORMALIZE_MAX_MAGNITUDE);
     /* No value is interned yet: only the strategy can protect is_zero. */
     reset_errors();
+    evdd_register_is_zero_function(t, dbl_is_zero); /* the current one: accepted */
     evdd_register_is_zero_function(t, NULL);
     EXPECT(g_error_count == 1 && g_last_error == BDD_OP && EVDDVALUEISZERO(t) == dbl_is_zero,
            "is_zero is frozen with the strategy");
@@ -2250,6 +2251,26 @@ static void test_intern_same_pointer(void) {
         EXPECT(unknown && g_error_count == 2 && g_last_error == BDD_ILLBDD,
                "an id of 2^31 or more is unknown");
     }
+
+    /* So are a collected id and any id without a table. */
+    evdd_value_id gone = intern_int(t, 8);
+    evdd_init(16);
+    EVDD e = evdd_addref(evdd_makenode_raw(0, evdd_false(), unit_const_int(t)));
+    evdd_value_gbc();
+    EXPECT(evdd_value_is_zero(EVDDWLOW(e.node)) && get_int(EVDDWHIGH(e.node)) == 1,
+           "a node with a zero weight survives evdd_value_gbc");
+    evdd_done();
+    reset_errors();
+    int collected = !evdd_value_is_zero(gone) && evdd_value_get(gone) == NULL;
+    evdd_value_addref(gone);
+    EXPECT(collected && g_error_count == 1 && g_last_error == BDD_ILLBDD,
+           "a collected id is unknown");
+    evdd_value_done();
+    reset_errors();
+    int no_table = !evdd_value_is_zero(gone) && evdd_value_get(gone) == NULL;
+    evdd_value_addref(gone);
+    EXPECT(no_table && g_error_count == 1 && g_last_error == BDD_ILLBDD,
+           "an id without a value table is unknown");
     teardown_values();
 }
 
