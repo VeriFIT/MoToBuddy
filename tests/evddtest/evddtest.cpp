@@ -2117,6 +2117,25 @@ static void test_evdd_apply_error_not_cached(void) {
     teardown_values();
 }
 
+static void *dbl_add_times10(void *a, void *b) { return box_dbl(10 * (dbl_val(a) + dbl_val(b))); }
+
+/* Before the freeze an algebra callback may change; an apply on two constants
+ * normalizes nothing, so its cached result would outlive the change. */
+static void test_algebra_change_drops_cached_applies(void) {
+    printf("\n== algebra change before the freeze ==\n");
+    evdd_init(100);
+    evdd_value_type t = register_dbl_type();
+    EVDD one = evdd_const(intern_dbl(t, 1.0)), two = evdd_const(intern_dbl(t, 2.0));
+    EVDD before = evdd_apply(one, two, evdd_value_add);
+    reset_errors();
+    evdd_register_add_function(t, dbl_add_times10);
+    EVDD after = evdd_apply(one, two, evdd_value_add);
+    EXPECT(g_error_count == 0 && nearly(get_dbl(before.w), 3.0) && nearly(get_dbl(after.w), 30.0),
+           "an apply after the change uses the new callback");
+    evdd_done();
+    teardown_values();
+}
+
 /* The strategy calls the algebra callbacks, so they freeze with it: a new one
  * would give the same function a second node (#55). */
 static void test_normalize_freezes_algebra(void) {
@@ -3112,6 +3131,7 @@ int main(void) {
     test_evdd_ref_negative_node();
     test_makenode_raw_full_table();
     test_evdd_apply_error_not_cached();
+    test_algebra_change_drops_cached_applies();
     test_normalize_freezes_algebra();
     test_cache_generation_wrap();
     test_intern_same_pointer();
