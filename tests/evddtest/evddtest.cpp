@@ -1995,6 +1995,12 @@ static void test_evdd_ref_negative_node(void) {
     r = evdd_delref(bad);
     EXPECT(g_error_count == 1 && g_last_error == BDD_ILLBDD && EVDDISFALSE(r),
            "negative node: delref is BDD_ILLBDD");
+    EVDD past = {evddnodesize, bad.w};
+    reset_errors();
+    evdd_addref(past);
+    evdd_delref(past);
+    EXPECT(g_error_count == 2 && g_last_error == BDD_ILLBDD,
+           "addref and delref past the table are BDD_ILLBDD");
     evdd_value_gbc();
     EXPECT(evdd_value_get(bad.w) == NULL,
            "negative node: a rejected addref does not hold the weight");
@@ -2028,10 +2034,17 @@ static void test_makenode_raw_full_table(void) {
 
         EVDD lo = which == 1 ? two : kid[0];
         EVDD hi = which == 0 ? two : kid[nkids - 1];
+        /* One free entry: pushing the second child grows the stack. */
+        int held = 0;
+        do {
+            EVDD_PUSHREF(EVDD_TRUE_NODE);
+            held++;
+        } while (evddrefstacktop < evddrefstacksize - 1);
         EVDD p = evdd_makenode_raw(1, lo, hi);
 
         int ok = full && evddnodesize == size && EVDDLOW(p.node) == lo.node &&
-                 EVDDHIGH(p.node) == hi.node && evddrefstacktop == 0;
+                 EVDDHIGH(p.node) == hi.node && evddrefstacktop == held;
+        EVDD_POPREF(held);
         for (int i = 0; i < nkids; i++)
             ok = ok && kid[i].node != p.node && !EVDDISFREE(kid[i].node) &&
                  EVDDLEVEL(kid[i].node) == 10u + i;

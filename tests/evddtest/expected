@@ -435,6 +435,7 @@ PASS: apply mul: scale level-1 diagram by constant 2
 PASS: negative node: evdd_init
 PASS: negative node: addref is BDD_ILLBDD
 PASS: negative node: delref is BDD_ILLBDD
+PASS: addref and delref past the table are BDD_ILLBDD
 PASS: negative node: a rejected addref does not hold the weight
 
 == makenode_raw: children survive its own collection ==
@@ -583,5 +584,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=423 failed=0
+passed=424 failed=0
 All tests passed.
