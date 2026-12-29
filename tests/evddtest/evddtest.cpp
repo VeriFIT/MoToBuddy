@@ -1980,6 +1980,29 @@ static void test_evdd_apply(void) {
 
 /* ---- Gate-style helpers (test-local; not library API yet) ---- */
 
+/* A negative node is as invalid as one past the table (#40). */
+static void test_evdd_ref_negative_node(void) {
+    printf("\n== addref / delref on a negative node ==\n");
+    EXPECT(evdd_init(16) == 0, "negative node: evdd_init");
+    evdd_value_type t = register_int_type();
+    EVDD bad = {-1, intern_int(t, 7)};
+
+    reset_errors();
+    EVDD r = evdd_addref(bad);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_ILLBDD && EVDDISFALSE(r),
+           "negative node: addref is BDD_ILLBDD");
+    reset_errors();
+    r = evdd_delref(bad);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_ILLBDD && EVDDISFALSE(r),
+           "negative node: delref is BDD_ILLBDD");
+    evdd_value_gbc();
+    EXPECT(evdd_value_get(bad.w) == NULL,
+           "negative node: a rejected addref does not hold the weight");
+
+    evdd_done();
+    teardown_values();
+}
+
 static EVDD evdd_const_dbl(evdd_value_type td, double v) {
     if (v == 0.0)
         return evdd_false();
@@ -2816,6 +2839,7 @@ int main(void) {
     test_value_gbc();
     test_value_gbc_edges();
     test_evdd_apply();
+    test_evdd_ref_negative_node();
     test_evdd_gates();
     test_evdd_dot();
     test_value_api_errors();

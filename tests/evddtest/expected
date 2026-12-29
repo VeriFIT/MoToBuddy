@@ -431,6 +431,12 @@ PASS: apply mul: low path value is 0
 PASS: apply mul: high path value is 8
 PASS: apply mul: scale level-1 diagram by constant 2
 
+== addref / delref on a negative node ==
+PASS: negative node: evdd_init
+PASS: negative node: addref is BDD_ILLBDD
+PASS: negative node: delref is BDD_ILLBDD
+PASS: negative node: a rejected addref does not hold the weight
+
 == evdd gate-style ==
 PASS: gates: evdd_init
 PASS: ket0 amplitudes (1,0)
@@ -563,5 +569,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=411 failed=0
+passed=415 failed=0
 All tests passed.
