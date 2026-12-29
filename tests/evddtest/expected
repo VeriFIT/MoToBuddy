@@ -437,6 +437,11 @@ PASS: negative node: addref is BDD_ILLBDD
 PASS: negative node: delref is BDD_ILLBDD
 PASS: negative node: a rejected addref does not hold the weight
 
+== makenode_raw: children survive its own collection ==
+PASS: makenode_raw on a full table keeps its low child
+PASS: makenode_raw on a full table keeps its high child
+PASS: makenode_raw on a full table keeps its both children
+
 == evdd gate-style ==
 PASS: gates: evdd_init
 PASS: ket0 amplitudes (1,0)
@@ -569,5 +574,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=415 failed=0
+passed=418 failed=0
 All tests passed.
