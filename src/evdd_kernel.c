@@ -441,7 +441,7 @@ EVDD evdd_addref(EVDD root)
       evdd_value_addref(root.w);
       return root;
    }
-   if (root.node >= evddnodesize)
+   if (root.node < 0 || root.node >= evddnodesize)
    {
       bdd_error(BDD_ILLBDD);
       return evdd_false();
@@ -463,7 +463,7 @@ EVDD evdd_delref(EVDD root)
       evdd_value_delref(root.w);
       return root;
    }
-   if (root.node >= evddnodesize)
+   if (root.node < 0 || root.node >= evddnodesize)
    {
       bdd_error(BDD_ILLBDD);
       return evdd_false();
