@@ -2034,12 +2034,14 @@ static void test_makenode_raw_full_table(void) {
 
         EVDD lo = which == 1 ? two : kid[0];
         EVDD hi = which == 0 ? two : kid[nkids - 1];
-        /* One free entry: pushing the second child grows the stack. */
+        /* Pushing the first child (no room) or the second (room for one)
+         * grows the stack. */
+        int room = which == 0 ? 0 : 1;
         int held = 0;
         do {
             EVDD_PUSHREF(EVDD_TRUE_NODE);
             held++;
-        } while (evddrefstacktop < evddrefstacksize - 1);
+        } while (evddrefstacktop < evddrefstacksize - room);
         EVDD p = evdd_makenode_raw(1, lo, hi);
 
         int ok = full && evddnodesize == size && EVDDLOW(p.node) == lo.node &&
