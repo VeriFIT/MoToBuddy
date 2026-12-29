@@ -866,11 +866,19 @@ static void test_io() {
     EXPECT(bdd_load(tmp, loaded) == 0 && loaded == bddtrue,
            "a constant loads without %Nodes and %Ordering");
     fclose(tmp);
-    /* A load that fails after %Root leaves no root behind (#52). */
+    tmp = tmpfile();
+    fputs("@BDD\n%Name g\n%Vars 3\n%Root 0\n", tmp);
+    rewind(tmp);
+    loaded = bddtrue;
+    EXPECT(bdd_load(tmp, loaded) == 0 && loaded == bddfalse, "the constant false loads");
+    fclose(tmp);
+    /* A load that fails at or after %Root leaves no root behind (#52). */
     const char *late_failure[] = {
         "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n%Ordering 0 1\n", /* short %Ordering */
         "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n%Bogus\n",        /* unknown header */
         "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n",                 /* file ends */
+        "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root x\n",                   /* bad %Root */
+        "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root",                        /* %Root, no value */
     };
     for (const char *text : late_failure) {
         tmp = tmpfile();
@@ -878,7 +886,7 @@ static void test_io() {
         rewind(tmp);
         BDD raw = 12345;
         int rc = bdd_load(tmp, &raw);
-        EXPECT(rc == BDD_FORMAT && raw == 0, "a load that fails after %Root leaves the root 0");
+        EXPECT(rc == BDD_FORMAT && raw == 0, "a load that fails at or after %Root leaves the root 0");
         fclose(tmp);
     }
 

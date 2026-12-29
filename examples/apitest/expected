@@ -264,9 +264,12 @@ PASS: load without a required header is BDD_FORMAT
 PASS: load without a required header is BDD_FORMAT
 PASS: load without a required header is BDD_FORMAT
 PASS: a constant loads without %Nodes and %Ordering
-PASS: a load that fails after %Root leaves the root 0
-PASS: a load that fails after %Root leaves the root 0
-PASS: a load that fails after %Root leaves the root 0
+PASS: the constant false loads
+PASS: a load that fails at or after %Root leaves the root 0
+PASS: a load that fails at or after %Root leaves the root 0
+PASS: a load that fails at or after %Root leaves the root 0
+PASS: a load that fails at or after %Root leaves the root 0
+PASS: a load that fails at or after %Root leaves the root 0
 PASS: bddset stream format
 PASS: bddtable stream format
 PASS: bdddot stream format
@@ -561,4 +564,4 @@ PASS: a negative variable in a node line is BDD_FORMAT
 PASS: a load that fails in the node section leaves the root false
 PASS: 900 forward references are resolved
 
-Summary: 504 passed, 0 failed
+Summary: 507 passed, 0 failed
