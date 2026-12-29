@@ -843,6 +843,44 @@ static void test_io() {
     EXPECT(bdd_load(tmp, loaded) == 0 && bdd_varnum() == 5 && loaded == bdd_ithvar(4),
            "load grows the variable count");
     fclose(tmp);
+    /* Every required header is checked, whatever is on the stack (#53). */
+    const char *missing[] = {
+        "@BDD\n%Root 1\n",                                   /* no %Name, no %Vars */
+        "@BDD\n%Name g\n%Root 0\n",                         /* no %Vars */
+        "@BDD\n%Vars 3\n%Root 1\n",                         /* no %Name */
+        "@BDD\n%Name g\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[0] 0 1\n", /* no %Vars */
+    };
+    for (const char *text : missing) {
+        tmp = tmpfile();
+        fputs(text, tmp);
+        rewind(tmp);
+        g_last_error = 0;
+        int rc = bdd_load(tmp, loaded);
+        EXPECT(rc == BDD_FORMAT && g_last_error == BDD_FORMAT,
+               "load without a required header is BDD_FORMAT");
+        fclose(tmp);
+    }
+    tmp = tmpfile();
+    fputs("@BDD\n%Name g\n%Vars 3\n%Root 1\n", tmp);
+    rewind(tmp);
+    EXPECT(bdd_load(tmp, loaded) == 0 && loaded == bddtrue,
+           "a constant loads without %Nodes and %Ordering");
+    fclose(tmp);
+    /* A load that fails after %Root leaves no root behind (#52). */
+    const char *late_failure[] = {
+        "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n%Ordering 0 1\n", /* short %Ordering */
+        "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n%Bogus\n",        /* unknown header */
+        "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n",                 /* file ends */
+    };
+    for (const char *text : late_failure) {
+        tmp = tmpfile();
+        fputs(text, tmp);
+        rewind(tmp);
+        BDD raw = 12345;
+        int rc = bdd_load(tmp, &raw);
+        EXPECT(rc == BDD_FORMAT && raw == 0, "a load that fails after %Root leaves the root 0");
+        fclose(tmp);
+    }
 
     /* Stream formats. */
     {
