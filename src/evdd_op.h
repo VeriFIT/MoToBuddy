@@ -36,13 +36,13 @@ typedef struct s_EvddCacheData {
     int res_node;
     evdd_value_id res_w;
 
-    int generation;
+    unsigned int generation;
 } EvddCacheData;
 
 typedef struct s_EvddCache {
     EvddCacheData *table;
     int tablesize;
-    int current_generation;
+    unsigned int current_generation;
 } EvddCache;
 
 int  EvddCache_init(EvddCache *cache, int size);

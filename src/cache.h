@@ -47,7 +47,7 @@ typedef struct
    } r;
    int r2;
    int a,b,c,d;
-   int generation;
+   unsigned int generation;
 } BddCacheData;
 
 
@@ -55,7 +55,7 @@ typedef struct
 {
    BddCacheData *table;
    int tablesize;
-   int current_generation;
+   unsigned int current_generation;
 } BddCache;
 
 

@@ -22,6 +22,9 @@
 #include "evdd.h"
 #include "evdd_kernel.h"
 #include "evdd_op.h"
+extern "C" {
+#include "cache.h"
+}
 #include "evdd_value.h"
 
 /* ------------------------------------------------------------------------=
@@ -2166,6 +2169,45 @@ static void test_normalize_freezes_algebra(void) {
     teardown_values();
 }
 
+/* The generation must wrap to a cleared table: entries from before the wrap
+ * would match again, and the signed counter overflowed (#55). */
+static void test_cache_generation_wrap(void) {
+    printf("\n== caches: generation wrap ==\n");
+    EvddCache ec;
+    EXPECT(EvddCache_init(&ec, 10) == 0, "generation wrap: EvddCache_init");
+    ec.current_generation = INT_MAX;
+    ec.table[0].generation = ec.current_generation;
+    EvddCache_reset(&ec);
+    EXPECT(!EvddCache_is_valid(&ec, &ec.table[0]) && ec.current_generation > 0,
+           "EvddCache: reset past INT_MAX stays positive");
+    ec.table[0].generation = 1; /* as stored in the first generation */
+    ec.current_generation = UINT_MAX;
+    EvddCache_reset(&ec);
+    EXPECT(ec.current_generation == 1 && !EvddCache_is_valid(&ec, &ec.table[0]),
+           "EvddCache: the wrap clears old entries");
+    EvddCache_done(&ec);
+
+    BddCache bc;
+    EXPECT(BddCache_init(&bc, 10) == 0, "generation wrap: BddCache_init");
+    bc.current_generation = INT_MAX;
+    bc.table[0].generation = bc.current_generation;
+    BddCache_reset(&bc);
+    EXPECT(!BddCache_is_valid(&bc, &bc.table[0]) && bc.current_generation > 0,
+           "BddCache: reset past INT_MAX stays positive");
+    bc.table[0].generation = 1;
+    bc.current_generation = UINT_MAX;
+    BddCache_reset(&bc);
+    EXPECT(bc.current_generation == 1 && !BddCache_is_valid(&bc, &bc.table[0]),
+           "BddCache: the wrap clears old entries");
+    bc.current_generation = UINT_MAX;
+    EXPECT(BddCache_resize(&bc, 20) == 0 && !BddCache_is_valid(&bc, &bc.table[0]),
+           "BddCache: entries of a resized table start invalid");
+    BddCache_done(&bc);
+    bc.current_generation = UINT_MAX;
+    BddCache_reset(&bc);
+    EXPECT(bc.current_generation == 1, "BddCache: the wrap without a table is safe");
+}
+
 static EVDD evdd_const_dbl(evdd_value_type td, double v) {
     if (v == 0.0)
         return evdd_false();
@@ -3005,6 +3047,7 @@ int main(void) {
     test_makenode_raw_full_table();
     test_evdd_apply_error_not_cached();
     test_normalize_freezes_algebra();
+    test_cache_generation_wrap();
     test_evdd_gates();
     test_evdd_dot();
     test_value_api_errors();
