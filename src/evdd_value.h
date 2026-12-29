@@ -158,11 +158,15 @@ void evdd_register_cell_function(evdd_value_type type, evdd_value_cell_function_
 void evdd_register_compare_function(evdd_value_type type, evdd_value_compare_function_t comparefun);
 void evdd_register_free_function(evdd_value_type type, evdd_value_free_function_t freefun);
 void evdd_register_to_str_function(evdd_value_type type, evdd_value_to_str_function_t toStrfun);
+/**
+ * Algebra callbacks (mul to sqrt below). Once the normalization strategy is
+ * frozen, only the current ones are accepted: the strategy computes with them.
+ */
 void evdd_register_mul_function(evdd_value_type type, evdd_value_binary_function_t mulfun);
 void evdd_register_div_function(evdd_value_type type, evdd_value_binary_function_t divfun);
 void evdd_register_add_function(evdd_value_type type, evdd_value_binary_function_t addfun);
 void evdd_register_sub_function(evdd_value_type type, evdd_value_binary_function_t subfun);
-/** Zero predicate. Rejected once this type has an interned value. */
+/** Zero predicate. Also rejected once this type has an interned value. */
 void evdd_register_is_zero_function(evdd_value_type type, evdd_value_pred_function_t iszerofun);
 void evdd_register_is_one_function(evdd_value_type type, evdd_value_pred_function_t isonefun);
 void evdd_register_abs_cmp_function(evdd_value_type type, evdd_value_abs_cmp_function_t abscmpfun);

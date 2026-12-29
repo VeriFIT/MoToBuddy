@@ -452,6 +452,29 @@ Error: mixed EVDD value types 0 and 1
 Error: mixed EVDD value types 0 and 1
 PASS: failed apply: mixed value types are reported again on a retry
 
+== normalize freeze: algebra callbacks ==
+PASS: algebra callbacks may change before the freeze
+Error: is_zero registration frozen for type 0 (normalization is frozen)
+PASS: is_zero is frozen with the strategy
+Error: mul registration frozen for type 0 (normalization is frozen)
+PASS: mul is frozen; registering the current one is accepted
+Error: div registration frozen for type 0 (normalization is frozen)
+PASS: div is frozen; registering the current one is accepted
+Error: add registration frozen for type 0 (normalization is frozen)
+PASS: add is frozen; registering the current one is accepted
+Error: sub registration frozen for type 0 (normalization is frozen)
+PASS: sub is frozen; registering the current one is accepted
+Error: is_one registration frozen for type 0 (normalization is frozen)
+PASS: is_one is frozen; registering the current one is accepted
+Error: abs_cmp registration frozen for type 0 (normalization is frozen)
+PASS: abs_cmp is frozen; registering the current one is accepted
+Error: abs_sq registration frozen for type 0 (normalization is frozen)
+PASS: abs_sq is frozen; registering the current one is accepted
+Error: sqrt registration frozen for type 0 (normalization is frozen)
+PASS: sqrt is frozen; registering the current one is accepted
+PASS: the same function still gets the same node
+PASS: evdd_value_done lifts the freeze of the algebra
+
 == evdd gate-style ==
 PASS: gates: evdd_init
 PASS: ket0 amplitudes (1,0)
@@ -584,5 +607,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=424 failed=0
+passed=436 failed=0
 All tests passed.
