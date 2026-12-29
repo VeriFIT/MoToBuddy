@@ -120,7 +120,7 @@ static evdd_value_type evdd_value_type_of(evdd_value_id id)
 {
     if (evdd_value_is_untyped(id))
         return EVDD_VALUE_UNTYPED;
-    if (evddValues == NULL || (int)id >= evddLastValueIndex ||
+    if (evddValues == NULL || id >= (evdd_value_id)evddLastValueIndex ||
         evddValues[id].payload == NULL)
         return EVDD_VALUE_UNTYPED;
     return evddValues[id].type;
@@ -762,6 +762,15 @@ static void evdd_value_check_new_row(void *value, evdd_value_type type,
 }
 #endif
 
+/* @p value is already stored as row @p id. Free the caller's copy, unless it
+ * is the very pointer the row holds (#43). */
+static evdd_value_id evdd_value_intern_hit(void *value, evdd_value_type type, int id)
+{
+    if (value != evddValues[id].payload)
+        evdd_value_release(value, type);
+    return (evdd_value_id)id;
+}
+
 /**
     @brief Intern a value into the evddValues table and the open-address index.
     @param value The value to intern.
@@ -803,8 +812,7 @@ evdd_value_id evdd_value_intern(void *value, evdd_value_type type)
         /* Neighbors include the center cell. Compare decides a real hit. */
         found = evdd_value_cell_lookup(value, type, cell, naxes, cmp);
         if (found != 0) {
-            evdd_value_release(value, type);
-            return (evdd_value_id)found;
+            return evdd_value_intern_hit(value, type, found);
         }
         /* Store under the center cell only, not under the neighbors. */
         h = evdd_value_cell_hash(cell, naxes, type);
@@ -818,8 +826,7 @@ evdd_value_id evdd_value_intern(void *value, evdd_value_type type)
         if (evddValues != NULL && evdd_value_idx_cap != 0) {
             int found = evdd_value_idx_lookup(h, type, value, cmp);
             if (found != 0) {
-                evdd_value_release(value, type);
-                return (evdd_value_id)found;
+                return evdd_value_intern_hit(value, type, found);
             }
         }
     } else if (evddValues != NULL) { /* no hash and no cell: linear search */
@@ -828,8 +835,7 @@ evdd_value_id evdd_value_intern(void *value, evdd_value_type type)
                 continue;
             if (cmp ? cmp(value, evddValues[i].payload)
                     : value == evddValues[i].payload) {
-                evdd_value_release(value, type);
-                return (evdd_value_id)i;
+                return evdd_value_intern_hit(value, type, i);
             }
         }
     }
@@ -879,7 +885,7 @@ evdd_value_id evdd_value_intern(void *value, evdd_value_type type)
 void *evdd_value_get(evdd_value_id id)
 {
     if (evdd_value_is_untyped(id) || evddValues == NULL ||
-        (int)id >= evddLastValueIndex)
+        id >= (evdd_value_id)evddLastValueIndex)
         return NULL;
     return evddValues[id].payload;
 }
@@ -931,7 +937,7 @@ void evdd_value_done(void)
 static int evdd_value_live(evdd_value_id id)
 {
     return id != EVDD_VALUE_ZERO && evddValues != NULL &&
-           (int)id < evddLastValueIndex && evddValues[id].payload != NULL;
+           id < (evdd_value_id)evddLastValueIndex && evddValues[id].payload != NULL;
 }
 
 evdd_value_id evdd_value_addref(evdd_value_id id)
