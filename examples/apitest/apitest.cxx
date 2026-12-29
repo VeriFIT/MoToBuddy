@@ -848,7 +848,9 @@ static void test_io() {
         "@BDD\n%Root 1\n",                                   /* no %Name, no %Vars */
         "@BDD\n%Name g\n%Root 0\n",                         /* no %Vars */
         "@BDD\n%Vars 3\n%Root 1\n",                         /* no %Name */
-        "@BDD\n%Name g\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[0] 0 1\n", /* no %Vars */
+        /* No %Vars: rejected before the ordering is allocated, so no
+         * malloc(0) and nothing to leak; the result is BDD_FORMAT either way. */
+        "@BDD\n%Name g\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[0] 0 1\n",
     };
     for (const char *text : missing) {
         tmp = tmpfile();
@@ -872,13 +874,17 @@ static void test_io() {
     loaded = bddtrue;
     EXPECT(bdd_load(tmp, loaded) == 0 && loaded == bddfalse, "the constant false loads");
     fclose(tmp);
+    tmp = tmpfile();
+    fputs("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root", tmp);   /* %Root without a value */
+    rewind(tmp);
+    EXPECT(bdd_load(tmp, loaded) == BDD_FORMAT, "%Root without a value is BDD_FORMAT");
+    fclose(tmp);
     /* A load that fails at or after %Root leaves no root behind (#52). */
     const char *late_failure[] = {
         "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n%Ordering 0 1\n", /* short %Ordering */
         "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n%Bogus\n",        /* unknown header */
         "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 999\n",                 /* file ends */
         "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root x\n",                   /* bad %Root */
-        "@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root",                        /* %Root, no value */
     };
     for (const char *text : late_failure) {
         tmp = tmpfile();

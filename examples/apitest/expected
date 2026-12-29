@@ -265,7 +265,7 @@ PASS: load without a required header is BDD_FORMAT
 PASS: load without a required header is BDD_FORMAT
 PASS: a constant loads without %Nodes and %Ordering
 PASS: the constant false loads
-PASS: a load that fails at or after %Root leaves the root 0
+PASS: %Root without a value is BDD_FORMAT
 PASS: a load that fails at or after %Root leaves the root 0
 PASS: a load that fails at or after %Root leaves the root 0
 PASS: a load that fails at or after %Root leaves the root 0
