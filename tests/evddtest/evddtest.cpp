@@ -2208,6 +2208,51 @@ static void test_cache_generation_wrap(void) {
     EXPECT(bc.current_generation == 1, "BddCache: the wrap without a table is safe");
 }
 
+/* Interning a pointer the table already owns must not free it, and an id
+ * of 2^31 or more is as unknown as any other (#43). */
+static void test_intern_same_pointer(void) {
+    printf("\n== intern: same pointer twice, huge ids ==\n");
+    const char *names[] = {"no callbacks", "hash index", "cell index"};
+    for (int k = 0; k < 3; k++) {
+        evdd_value_type t = evdd_new_value_type();
+        evdd_register_free_function(t, int_free_internals);
+        if (k > 0)
+            evdd_register_compare_function(t, int_cmp);
+        if (k == 1)
+            evdd_register_hash_function(t, int_hash);
+        if (k == 2)
+            evdd_register_cell_function(t, cell_int, 1);
+        g_freefun_calls = 0;
+        int *p = box_int(7);
+        evdd_value_id a = evdd_value_intern(p, t);
+        evdd_value_id b = evdd_value_intern(p, t);
+        char msg[96];
+        snprintf(msg, sizeof msg, "same pointer twice is not freed (%s)", names[k]);
+        /* Check the calls first: after a wrong free the value is gone. */
+        EXPECT(a == b && g_freefun_calls == 0 && get_int(a) == 7, msg);
+        if (k > 0) {
+            evdd_value_id c = intern_int(t, 7);
+            snprintf(msg, sizeof msg, "an equal copy is still freed (%s)", names[k]);
+            EXPECT(c == a && g_freefun_calls == 1, msg);
+        }
+        teardown_values();
+    }
+
+    evdd_value_type t = register_int_type();
+    intern_int(t, 7);
+    const evdd_value_id huge[] = {0x80000000u, 0xFFFFFFFFu};
+    for (evdd_value_id id : huge) {
+        reset_errors();
+        int unknown = !evdd_value_is_zero(id) && !evdd_value_is_one(id) &&
+                      evdd_value_get(id) == NULL && g_error_count == 0;
+        evdd_value_addref(id);
+        evdd_value_delref(id);
+        EXPECT(unknown && g_error_count == 2 && g_last_error == BDD_ILLBDD,
+               "an id of 2^31 or more is unknown");
+    }
+    teardown_values();
+}
+
 static EVDD evdd_const_dbl(evdd_value_type td, double v) {
     if (v == 0.0)
         return evdd_false();
@@ -3048,6 +3093,7 @@ int main(void) {
     test_evdd_apply_error_not_cached();
     test_normalize_freezes_algebra();
     test_cache_generation_wrap();
+    test_intern_same_pointer();
     test_evdd_gates();
     test_evdd_dot();
     test_value_api_errors();

@@ -485,6 +485,15 @@ PASS: BddCache: the wrap clears old entries
 PASS: BddCache: entries of a resized table start invalid
 PASS: BddCache: the wrap without a table is safe
 
+== intern: same pointer twice, huge ids ==
+PASS: same pointer twice is not freed (no callbacks)
+PASS: same pointer twice is not freed (hash index)
+PASS: an equal copy is still freed (hash index)
+PASS: same pointer twice is not freed (cell index)
+PASS: an equal copy is still freed (cell index)
+PASS: an id of 2^31 or more is unknown
+PASS: an id of 2^31 or more is unknown
+
 == evdd gate-style ==
 PASS: gates: evdd_init
 PASS: ket0 amplitudes (1,0)
@@ -617,5 +626,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=444 failed=0
+passed=451 failed=0
 All tests passed.
