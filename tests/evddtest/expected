@@ -475,6 +475,16 @@ PASS: sqrt is frozen; registering the current one is accepted
 PASS: the same function still gets the same node
 PASS: evdd_value_done lifts the freeze of the algebra
 
+== caches: generation wrap ==
+PASS: generation wrap: EvddCache_init
+PASS: EvddCache: reset past INT_MAX stays positive
+PASS: EvddCache: the wrap clears old entries
+PASS: generation wrap: BddCache_init
+PASS: BddCache: reset past INT_MAX stays positive
+PASS: BddCache: the wrap clears old entries
+PASS: BddCache: entries of a resized table start invalid
+PASS: BddCache: the wrap without a table is safe
+
 == evdd gate-style ==
 PASS: gates: evdd_init
 PASS: ket0 amplitudes (1,0)
@@ -607,5 +617,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=436 failed=0
+passed=444 failed=0
 All tests passed.

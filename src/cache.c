@@ -35,6 +35,7 @@
   DATE:  (C) june 1997
 *************************************************************************/
 #include <stdlib.h>
+#include <string.h>
 #include "kernel.h"
 #include "cache.h"
 #include "prime.h"
@@ -79,7 +80,7 @@ int BddCache_resize(BddCache *cache, int newsize)
    if ((cache->table = (BddCacheData*)calloc(newsize, sizeof(BddCacheData))) == NULL) 
       return bdd_error(BDD_MEMORY);
    
-   cache->current_generation = cache->current_generation + 1;
+   cache->current_generation = 1; // the new table is empty, as in BddCache_init
    cache->tablesize = newsize;
    
    return 0;
@@ -88,7 +89,14 @@ int BddCache_resize(BddCache *cache, int newsize)
 
 void BddCache_reset(BddCache *cache)
 {
-   cache->current_generation = cache->current_generation + 1;
+   cache->current_generation++;
+   if (cache->current_generation == 0)
+   {
+      /* Wrapped: old entries would become valid again, so clear them. */
+      if (cache->table != NULL)
+         memset(cache->table, 0, (size_t)cache->tablesize * sizeof(BddCacheData));
+      cache->current_generation = 1;
+   }
 }
 
 
