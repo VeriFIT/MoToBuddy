@@ -2785,17 +2785,16 @@ static void test_kernel_argument_checks(void) {
     EXPECT(ok, "kernel args: apply and normalize reject negative, out-of-range and free nodes");
     EXPECT(evddrefstacktop == 0, "kernel args: rejected calls leave the stack empty");
 
-    /* addref / delref: out of range and free slots (negative ids are not
-     * checked; see #40). */
+    /* addref / delref: negative, out of range and free slots. */
     ok = 1;
-    for (int i = 1; i < 3; i++) {
+    for (int i = 0; i < 3; i++) {
         reset_errors();
         ok &= is_false(evdd_addref(bad[i])) && g_last_error == BDD_ILLBDD;
         reset_errors();
         ok &= is_false(evdd_delref(bad[i])) && g_last_error == BDD_ILLBDD;
     }
     EXPECT(ok && EVDDISFREE(freenode) && evddnodes[freenode].refcou == 0,
-           "kernel args: addref and delref reject out-of-range and free nodes");
+           "kernel args: addref and delref reject negative, out-of-range and free nodes");
 
     /* Reference counts saturate at MAXREF and then stay pinned. */
     EVDD pinned = two_var_sum_operand(t, 1, 3.0, 4.0);

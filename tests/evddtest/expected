@@ -565,7 +565,7 @@ Error: NULL operation passed to evdd_apply
 PASS: kernel args: apply with a NULL op is rejected
 PASS: kernel args: apply and normalize reject negative, out-of-range and free nodes
 PASS: kernel args: rejected calls leave the stack empty
-PASS: kernel args: addref and delref reject out-of-range and free nodes
+PASS: kernel args: addref and delref reject negative, out-of-range and free nodes
 PASS: kernel args: refcou saturates
 PASS: kernel args: a saturated node ignores delref and survives gbc
 PASS: kernel args: delref at zero stays zero
