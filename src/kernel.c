@@ -90,6 +90,7 @@ static int minfreenodes=20;
 
 int          bddrunning;            /* Flag - package initialized */
 int          bdderrorcond;          /* Some error condition */
+unsigned int bdderrorcount;         /* Number of bdd_error calls so far */
 int          bddnodesize;           /* Number of allocated nodes */
 int          bddmaxnodesize;        /* Maximum allowed number of nodes */
 int          bddmaxnodeincrease;    /* Max. # of nodes used to inc. table */
@@ -882,6 +883,7 @@ void bdd_default_errhandler(int e)
 
 int bdd_error(int e)
 {
+   bdderrorcount++;
    if (err_handler != NULL)
       err_handler(e);
    

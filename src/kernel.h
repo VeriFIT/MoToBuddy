@@ -122,6 +122,7 @@ extern "C" {
 
 extern int          bddrunning;         /* Flag - package initialized */
 extern int          bdderrorcond;       /* Some error condition was met */
+extern unsigned int bdderrorcount;      /* Number of bdd_error calls so far */
 extern int          bddnodesize;        /* Number of allocated nodes */
 extern int          bddmaxnodesize;     /* Maximum allowed number of nodes */
 extern int          bddmaxnodeincrease; /* Max. # of nodes used to inc. table */

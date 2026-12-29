@@ -17,6 +17,7 @@
 #include "prime.h"
 
 extern int bdd_error(int);
+extern unsigned int bdderrorcount; /* kernel.h */
 
 /* Dedicated tables; grow the set as ops land. */
 static EvddCache evdd_applycache;
@@ -258,12 +259,18 @@ EVDD evdd_apply(EVDD a, EVDD b, evdd_apply_op op)
     {
         EVDD res;
         int saved = evddrefstacktop;
+        unsigned int errors = bdderrorcount;
 
         /* Operands stay alive through any collection during the walk. */
         EVDD_PUSHREF(a.node);
         EVDD_PUSHREF(b.node);
         res = evdd_apply_rec(a, b, op);
         evddrefstacktop = saved;
+        /* After an error (no free node, mixed value types, ...) the walk
+         * went on with FALSE in place of what failed. Drop everything it
+         * cached, or a retry would return that with no error. */
+        if (bdderrorcount != errors)
+            EvddCache_reset(&evdd_applycache);
         return res;
     }
 }
