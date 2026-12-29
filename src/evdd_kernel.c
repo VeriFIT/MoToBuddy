@@ -305,7 +305,12 @@ EVDD evdd_makenode_raw(unsigned int level, EVDD low, EVDD high)
     }
 
     if (evddfreepos == 0) {
+        /* The caller need not hold the children: without this, the
+         * collection could free one and hand its slot to the new node. */
+        EVDD_PUSHREF(lchild);
+        EVDD_PUSHREF(hchild);
         evdd_gbc();
+        EVDD_POPREF(2);
         if (evddfreepos == 0)
             evdd_noderesize();
         hash = EVDD_NODEHASH(level, lchild, hchild, wl, wh);

@@ -2003,6 +2003,46 @@ static void test_evdd_ref_negative_node(void) {
     teardown_values();
 }
 
+/* makenode_raw collects when the table is full. Its own children must
+ * survive that even if nothing references them (#41). */
+static void test_makenode_raw_full_table(void) {
+    printf("\n== makenode_raw: children survive its own collection ==\n");
+    const char *names[] = {"low child", "high child", "both children"};
+    for (int which = 0; which < 3; which++) {
+        evdd_init(16);
+        evdd_value_type t = register_int_type();
+        EVDD one = unit_const_int(t);
+        EVDD two = evdd_const(intern_int(t, 2));
+        int nkids = which == 2 ? 2 : 1;
+
+        /* One unreferenced node to collect, so the table does not grow;
+         * referenced ones up to the last slots; then the children. */
+        evdd_makenode_raw(100, one, two);
+        for (unsigned lv = 101; evddfreenum > nkids; lv++)
+            evdd_addref(evdd_makenode_raw(lv, one, two));
+        EVDD kid[2];
+        for (int i = 0; i < nkids; i++)
+            kid[i] = evdd_makenode_raw(10 + i, one, two);
+        int size = evddnodesize;
+        int full = evddfreenum == 0;
+
+        EVDD lo = which == 1 ? two : kid[0];
+        EVDD hi = which == 0 ? two : kid[nkids - 1];
+        EVDD p = evdd_makenode_raw(1, lo, hi);
+
+        int ok = full && evddnodesize == size && EVDDLOW(p.node) == lo.node &&
+                 EVDDHIGH(p.node) == hi.node && evddrefstacktop == 0;
+        for (int i = 0; i < nkids; i++)
+            ok = ok && kid[i].node != p.node && !EVDDISFREE(kid[i].node) &&
+                 EVDDLEVEL(kid[i].node) == 10u + i;
+        char msg[96];
+        snprintf(msg, sizeof msg, "makenode_raw on a full table keeps its %s", names[which]);
+        EXPECT(ok, msg);
+        evdd_done();
+        teardown_values();
+    }
+}
+
 static EVDD evdd_const_dbl(evdd_value_type td, double v) {
     if (v == 0.0)
         return evdd_false();
@@ -2840,6 +2880,7 @@ int main(void) {
     test_value_gbc_edges();
     test_evdd_apply();
     test_evdd_ref_negative_node();
+    test_makenode_raw_full_table();
     test_evdd_gates();
     test_evdd_dot();
     test_value_api_errors();
