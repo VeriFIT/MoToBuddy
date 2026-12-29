@@ -2043,6 +2043,62 @@ static void test_makenode_raw_full_table(void) {
     }
 }
 
+static int g_add_calls = 0;
+static evdd_value_id counted_add(evdd_value_id a, evdd_value_id b) {
+    ++g_add_calls;
+    return evdd_value_add(a, b);
+}
+
+/* A result computed after an error must not be served from the cache: the
+ * retry would return it with no error (#42). */
+static void test_evdd_apply_error_not_cached(void) {
+    printf("\n== apply: failed results are not cached ==\n");
+    EXPECT(evdd_init(7) == 0, "failed apply: evdd_init");
+    evdd_value_type t = register_int_type();
+    evdd_value_type td = register_dbl_type();
+    evdd_set_normalization(t, EVDD_NORMALIZE_FIRST_NONZERO);
+    evddmaxnodesize = evddnodesize; /* there is no setter */
+    EVDD one = unit_const_int(t);
+    EVDD a = evdd_addref(evdd_makenode(0, one, evdd_const(intern_int(t, 2))));
+    EVDD b = evdd_addref(evdd_makenode(1, one, evdd_const(intern_int(t, 3))));
+    EVDD fill[16];
+    int n = 0;
+    while (evddfreenum > 0 && n < 16) {
+        fill[n] = evdd_addref(evdd_makenode(2 + n, one, evdd_const(intern_int(t, 5))));
+        n++;
+    }
+
+    reset_errors();
+    evdd_apply(a, b, counted_add);
+    EXPECT(evddfreenum == 0 && g_last_error == BDD_NODENUM,
+           "failed apply: a full table is BDD_NODENUM");
+    for (int i = 0; i < n; i++)
+        evdd_delref(fill[i]);
+    reset_errors();
+    EVDD r = evdd_addref(evdd_apply(a, b, counted_add));
+    evdd_gbc();
+    EVDD fresh = evdd_apply(a, b, counted_add);
+    EXPECT(g_error_count == 0 && !EVDDISFALSE(r) && r.node == fresh.node && r.w == fresh.w,
+           "failed apply: the retry computes the right result");
+
+    g_add_calls = 0;
+    EVDD again = evdd_apply(a, b, counted_add);
+    EXPECT(g_add_calls == 0 && again.node == fresh.node && again.w == fresh.w,
+           "failed apply: a good result is still cached");
+
+    /* The same for an error from the operation itself. */
+    EVDD ci = evdd_const(intern_int(t, 2)), cd = evdd_const(intern_dbl(td, 0.5));
+    reset_errors();
+    evdd_apply(ci, cd, evdd_value_add);
+    int first = g_error_count;
+    evdd_apply(ci, cd, evdd_value_add);
+    EXPECT(first == 1 && g_error_count == 2 && g_last_error == BDD_OP,
+           "failed apply: mixed value types are reported again on a retry");
+
+    evdd_done();
+    teardown_values();
+}
+
 static EVDD evdd_const_dbl(evdd_value_type td, double v) {
     if (v == 0.0)
         return evdd_false();
@@ -2881,6 +2937,7 @@ int main(void) {
     test_evdd_apply();
     test_evdd_ref_negative_node();
     test_makenode_raw_full_table();
+    test_evdd_apply_error_not_cached();
     test_evdd_gates();
     test_evdd_dot();
     test_value_api_errors();

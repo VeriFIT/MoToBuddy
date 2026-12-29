@@ -442,6 +442,15 @@ PASS: makenode_raw on a full table keeps its low child
 PASS: makenode_raw on a full table keeps its high child
 PASS: makenode_raw on a full table keeps its both children
 
+== apply: failed results are not cached ==
+PASS: failed apply: evdd_init
+PASS: failed apply: a full table is BDD_NODENUM
+PASS: failed apply: the retry computes the right result
+PASS: failed apply: a good result is still cached
+Error: mixed EVDD value types 0 and 1
+Error: mixed EVDD value types 0 and 1
+PASS: failed apply: mixed value types are reported again on a retry
+
 == evdd gate-style ==
 PASS: gates: evdd_init
 PASS: ket0 amplitudes (1,0)
@@ -574,5 +583,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=418 failed=0
+passed=423 failed=0
 All tests passed.
