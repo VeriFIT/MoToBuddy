@@ -710,8 +710,10 @@ int parseInt(char *token) {
 
 int bdd_load(FILE *ifile, BDD *root)
 {
-   bool nameR,typeR,varsR,nodesR,rootR,orderR = false; 
-   int n, vnum, tmproot, type; // TODO store type somewhere better
+   bool nameR = false, typeR = false, varsR = false, nodesR = false;
+   bool rootR = false, orderR = false;
+   int n, vnum = 0, tmproot, type; // TODO store type somewhere better
+   int fileroot = 0;   /* %Root; stored in *root only once the load succeeds */
    char *line = NULL;
    size_t lineSize = 0;
 
@@ -801,12 +803,12 @@ int bdd_load(FILE *ifile, BDD *root)
                rootR = true;
 
                token = strtok(NULL," ");
-               if(!token || (*root = parseInt(token)) < 0){
+               if(!token || (fileroot = parseInt(token)) < 0){
                         free(line);
                         return bdd_error(BDD_FORMAT);
                }
 
-               if(*root < 2) // check whether constant
+               if(fileroot < 2) // check whether constant
                {
                   orderR = true; // to account for missing ordering
                }
@@ -815,6 +817,11 @@ int bdd_load(FILE *ifile, BDD *root)
             else if(!strcmp(token, "%Ordering"))
             {
                orderR = true;
+
+               if(!varsR){   /* the variable count sizes the ordering */
+                  free(line);
+                  return bdd_error(BDD_FORMAT);
+               }
 
                if ((loadvar2level=(int*)malloc(sizeof(int)*vnum)) == NULL){
                   free(line);
@@ -849,8 +856,9 @@ int bdd_load(FILE *ifile, BDD *root)
    }
 
 
-   if (*root == 0 || *root == 1) // check whether constant
+   if (fileroot == 0 || fileroot == 1) // check whether constant
    {
+         *root = fileroot;
          return 0;
    }
 
