@@ -452,6 +452,9 @@ Error: mixed EVDD value types 0 and 1
 Error: mixed EVDD value types 0 and 1
 PASS: failed apply: mixed value types are reported again on a retry
 
+== algebra change before the freeze ==
+PASS: an apply after the change uses the new callback
+
 == normalize freeze: algebra callbacks ==
 PASS: algebra callbacks may change before the freeze
 Error: is_zero registration frozen for type 0 (normalization is frozen)
@@ -629,5 +632,5 @@ PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
 ----------------------------------------
-passed=454 failed=0
+passed=455 failed=0
 All tests passed.
