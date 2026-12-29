@@ -63,12 +63,27 @@ static int evdd_norm_is_builtin(evdd_value_normalize_function_t fn)
  * Once a row of this type is stored, a new callback would miss those
  * rows or leave values the new predicate calls equal on different ids.
  * Reports BDD_OP and leaves the previous function in place.
- * Arithmetic callbacks are not frozen: they do not index the table. */
+ * Arithmetic callbacks do not index the table; they freeze with the
+ * normalization strategy instead (evdd_value_algebra_frozen). */
 static int evdd_value_index_frozen(evdd_value_type type, const char *what)
 {
     if (!evdd_value_functions_list[type].interned)
         return 0;
     printf("Error: %s registration frozen for type %u (values already interned)\n",
+           what, type);
+    bdd_error(BDD_OP);
+    return 1;
+}
+
+/* The normalization strategy, built-in or custom, computes with the algebra
+ * callbacks. Once it is frozen, a new one would normalize new nodes
+ * differently from ones already built, and the apply cache would hold results
+ * of the old one. Callers accept the current callback before asking. */
+static int evdd_value_algebra_frozen(evdd_value_type type, const char *what)
+{
+    if (!evdd_value_functions_list[type].strategy_frozen)
+        return 0;
+    printf("Error: %s registration frozen for type %u (normalization is frozen)\n",
            what, type);
     bdd_error(BDD_OP);
     return 1;
@@ -284,6 +299,9 @@ void evdd_register_mul_function(evdd_value_type type,
 {
     if (!evdd_value_check_type(type, "evdd_register_mul_function"))
         return;
+    if (evdd_value_functions_list[type].mulfun != mulfun &&
+        evdd_value_algebra_frozen(type, "mul"))
+        return;
     evdd_value_functions_list[type].mulfun = mulfun;
 }
 
@@ -291,6 +309,9 @@ void evdd_register_div_function(evdd_value_type type,
                                 evdd_value_binary_function_t divfun)
 {
     if (!evdd_value_check_type(type, "evdd_register_div_function"))
+        return;
+    if (evdd_value_functions_list[type].divfun != divfun &&
+        evdd_value_algebra_frozen(type, "div"))
         return;
     evdd_value_functions_list[type].divfun = divfun;
 }
@@ -300,6 +321,9 @@ void evdd_register_add_function(evdd_value_type type,
 {
     if (!evdd_value_check_type(type, "evdd_register_add_function"))
         return;
+    if (evdd_value_functions_list[type].addfun != addfun &&
+        evdd_value_algebra_frozen(type, "add"))
+        return;
     evdd_value_functions_list[type].addfun = addfun;
 }
 
@@ -307,6 +331,9 @@ void evdd_register_sub_function(evdd_value_type type,
                                 evdd_value_binary_function_t subfun)
 {
     if (!evdd_value_check_type(type, "evdd_register_sub_function"))
+        return;
+    if (evdd_value_functions_list[type].subfun != subfun &&
+        evdd_value_algebra_frozen(type, "sub"))
         return;
     evdd_value_functions_list[type].subfun = subfun;
 }
@@ -328,6 +355,9 @@ void evdd_register_is_zero_function(evdd_value_type type,
         return;
     if (evdd_value_index_frozen(type, "is_zero"))
         return;
+    if (evdd_value_functions_list[type].iszerofun != iszerofun &&
+        evdd_value_algebra_frozen(type, "is_zero"))
+        return;
     evdd_value_functions_list[type].iszerofun = iszerofun;
 }
 
@@ -335,6 +365,9 @@ void evdd_register_is_one_function(evdd_value_type type,
                                    evdd_value_pred_function_t isonefun)
 {
     if (!evdd_value_check_type(type, "evdd_register_is_one_function"))
+        return;
+    if (evdd_value_functions_list[type].isonefun != isonefun &&
+        evdd_value_algebra_frozen(type, "is_one"))
         return;
     evdd_value_functions_list[type].isonefun = isonefun;
 }
@@ -344,6 +377,9 @@ void evdd_register_abs_cmp_function(evdd_value_type type,
 {
     if (!evdd_value_check_type(type, "evdd_register_abs_cmp_function"))
         return;
+    if (evdd_value_functions_list[type].abscmpfun != abscmpfun &&
+        evdd_value_algebra_frozen(type, "abs_cmp"))
+        return;
     evdd_value_functions_list[type].abscmpfun = abscmpfun;
 }
 
@@ -352,6 +388,9 @@ void evdd_register_abs_sq_function(evdd_value_type type,
 {
     if (!evdd_value_check_type(type, "evdd_register_abs_sq_function"))
         return;
+    if (evdd_value_functions_list[type].absqfun != absqfun &&
+        evdd_value_algebra_frozen(type, "abs_sq"))
+        return;
     evdd_value_functions_list[type].absqfun = absqfun;
 }
 
@@ -359,6 +398,9 @@ void evdd_register_sqrt_function(evdd_value_type type,
                                  evdd_value_unary_function_t sqrtfun)
 {
     if (!evdd_value_check_type(type, "evdd_register_sqrt_function"))
+        return;
+    if (evdd_value_functions_list[type].sqrtfun != sqrtfun &&
+        evdd_value_algebra_frozen(type, "sqrt"))
         return;
     evdd_value_functions_list[type].sqrtfun = sqrtfun;
 }

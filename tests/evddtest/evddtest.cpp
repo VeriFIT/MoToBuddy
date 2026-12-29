@@ -2114,6 +2114,58 @@ static void test_evdd_apply_error_not_cached(void) {
     teardown_values();
 }
 
+/* The strategy calls the algebra callbacks, so they freeze with it: a new one
+ * would give the same function a second node (#55). */
+static void test_normalize_freezes_algebra(void) {
+    printf("\n== normalize freeze: algebra callbacks ==\n");
+    evdd_init(100);
+    evdd_value_type t = register_dbl_type();
+    reset_errors();
+    evdd_register_abs_cmp_function(t, NULL);
+    evdd_register_abs_cmp_function(t, dbl_abs_cmp);
+    EXPECT(g_error_count == 0, "algebra callbacks may change before the freeze");
+
+    evdd_set_normalization(t, EVDD_NORMALIZE_MAX_MAGNITUDE);
+    /* No value is interned yet: only the strategy can protect is_zero. */
+    reset_errors();
+    evdd_register_is_zero_function(t, NULL);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_OP && EVDDVALUEISZERO(t) == dbl_is_zero,
+           "is_zero is frozen with the strategy");
+
+    EVDD a = evdd_addref(evdd_makenode(0, evdd_const(intern_dbl(t, 2.0)),
+                                       evdd_const(intern_dbl(t, 6.0))));
+#define FROZEN(name, FIELD, cur)                                               \
+    do {                                                                       \
+        reset_errors();                                                        \
+        evdd_register_##name##_function(t, cur);                               \
+        int same = g_error_count;                                              \
+        evdd_register_##name##_function(t, NULL);                              \
+        EXPECT(same == 0 && g_error_count == 1 && g_last_error == BDD_OP &&    \
+                   FIELD(t) == cur,                                            \
+               #name " is frozen; registering the current one is accepted");   \
+    } while (0)
+    FROZEN(mul, EVDDVALUEMUL, dbl_mul);
+    FROZEN(div, EVDDVALUEDIV, dbl_div);
+    FROZEN(add, EVDDVALUEADD, dbl_add);
+    FROZEN(sub, EVDDVALUESUB, dbl_sub);
+    FROZEN(is_one, EVDDVALUEISONE, dbl_is_one);
+    FROZEN(abs_cmp, EVDDVALUEABSCMP, dbl_abs_cmp);
+    FROZEN(abs_sq, EVDDVALUEABSSQ, dbl_abs_sq);
+    FROZEN(sqrt, EVDDVALUESQRT, dbl_sqrt);
+#undef FROZEN
+
+    EVDD b = evdd_makenode(0, evdd_const(intern_dbl(t, 2.0)), evdd_const(intern_dbl(t, 6.0)));
+    EXPECT(a.node == b.node && a.w == b.w, "the same function still gets the same node");
+
+    evdd_done();
+    evdd_value_done();
+    reset_errors();
+    evdd_register_abs_cmp_function(t, NULL);
+    EXPECT(g_error_count == 0 && EVDDVALUEABSCMP(t) == NULL,
+           "evdd_value_done lifts the freeze of the algebra");
+    teardown_values();
+}
+
 static EVDD evdd_const_dbl(evdd_value_type td, double v) {
     if (v == 0.0)
         return evdd_false();
@@ -2952,6 +3004,7 @@ int main(void) {
     test_evdd_ref_negative_node();
     test_makenode_raw_full_table();
     test_evdd_apply_error_not_cached();
+    test_normalize_freezes_algebra();
     test_evdd_gates();
     test_evdd_dot();
     test_value_api_errors();
