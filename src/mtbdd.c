@@ -1087,9 +1087,6 @@ BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
    if(g == h){
       return g;
    }
-   if(ISTERMINAL(g) && ISTERMINAL(h)){
-      return bdd_makenode(LEVEL(f), g, h);
-   }
 
    entry = BddCache_lookup(&mtbdd_cache_ite, HASH3(f,g,h));
    if(BddCache_is_valid(&mtbdd_cache_ite, entry) &&

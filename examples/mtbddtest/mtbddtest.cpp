@@ -516,17 +516,18 @@ static void test_ite() {
     BDD same = mtbdd_ite(fnode, t2, t2);
     EXPECT(same == t2, "ite(f,g,g) returns g");
 
-    /* ite(f,g,h) builds a new node and must not mutate f */
+    /* ite(f,g,h) builds a new node (h where f is 0, g where f is 1)
+     * and must not mutate f */
     BDD a = make_int_leaf(f, 10);
     BDD b = make_int_leaf(f, 20);
-    BDD x = bdd_makenode(1, t0, t1);
+    BDD x = bdd_makenode(1, 0, 1);
     BDD x_low_before = LOW(x);
     BDD x_high_before = HIGH(x);
     BDD ite_res = mtbdd_ite(x, a, b);
 
     bool children_ok =
         ISTERMINAL(LOW(ite_res)) && ISTERMINAL(HIGH(ite_res)) &&
-        leaf_int(LOW(ite_res)) == 10 && leaf_int(HIGH(ite_res)) == 20;
+        leaf_int(LOW(ite_res)) == 20 && leaf_int(HIGH(ite_res)) == 10;
     bool x_untouched = (LOW(x) == x_low_before && HIGH(x) == x_high_before);
 
     EXPECT(children_ok && x_untouched && ite_res != x,
@@ -2797,11 +2798,12 @@ static void test_ite_level_orders() {
     EXPECT(ite_matches(x(2), N(1, a, b), N(0, N(3, c, d), N(3, c, e))),
            "ite: h above g above f");
 
-    /* Both branches leaves: the shortcut builds node(LEVEL(f), g, h),
-     * which puts g on the LOW edge and ignores f below its top. */
-    XFAIL_EXPECT(ite_matches(x(0), a, b), "ite(x0, g, h) with leaf g, h selects g where x0 = 1");
-    XFAIL_EXPECT(ite_matches(N(0, 0, x(1)), a, b),
-                 "ite(x0 & x1, g, h) with leaf g, h depends on x1");
+    /* Both branches leaves (#45): g where f is 1, and f below its top
+     * variable counts too. */
+    EXPECT(ite_matches(x(0), a, b), "ite(x0, g, h) with leaf g, h selects g where x0 = 1");
+    EXPECT(ite_matches(N(0, 0, x(1)), a, b),
+           "ite(x0 & x1, g, h) with leaf g, h depends on x1");
+    EXPECT(ite_matches(N(1, x(3), 1), c, d), "ite(x1 | x3, g, h) with leaf g, h");
     teardown();
 }
 

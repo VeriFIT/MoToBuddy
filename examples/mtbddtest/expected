@@ -314,8 +314,9 @@ PASS: ite: f = h above g
 PASS: ite: h above f above g
 PASS: ite: g above f above h
 PASS: ite: h above g above f
-XFAIL: ite(x0, g, h) with leaf g, h selects g where x0 = 1
-XFAIL: ite(x0 & x1, g, h) with leaf g, h depends on x1
+PASS: ite(x0, g, h) with leaf g, h selects g where x0 = 1
+PASS: ite(x0 & x1, g, h) with leaf g, h depends on x1
+PASS: ite(x1 | x3, g, h) with leaf g, h
 
 == local cache registry ==
 PASS: registry starts empty
@@ -334,5 +335,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=222 failed=0 xfailed=7
+passed=225 failed=0 xfailed=5
 All tests passed.
