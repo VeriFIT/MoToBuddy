@@ -652,6 +652,26 @@ PASS: add: integer weights with an exact ratio
 PASS: add: integer weights with a truncating ratio
 PASS: add: integer weights with a ratio of zero
 
+== evdd_operation ==
+PASS: operation: all targets and control sets match dense
+PASS: operation: gate sequence matches dense
+PASS: operation: no errors reported
+PASS: operation: a scaled operand is answered from the cache
+PASS: operation: param is part of the cache key
+PASS: operation: X twice is the same node
+PASS: operation: FALSE stays FALSE
+PASS: operation: target as control rejected
+PASS: operation: repeated control rejected
+PASS: operation: level out of range rejected
+Error: NULL operation passed to evdd_operation
+PASS: operation: NULL callback rejected
+Error: evdd_value_gbc called during an EVDD operation
+PASS: operation: evdd_value_gbc from the callback is refused
+PASS: operation: reference stack is balanced
+
+== operations: out of memory ==
+PASS: operation: BDD_MEMORY, and a retry works
+
 ----------------------------------------
-passed=472 failed=0
+passed=486 failed=0
 All tests passed.

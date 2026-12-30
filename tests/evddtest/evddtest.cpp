@@ -3297,6 +3297,171 @@ static void test_ops_mul_add(void) {
     ops_teardown();
 }
 
+/** Real 2x2 matrices; param selects one. */
+static const double g_mat[3][4] = {{0, 1, 1, 0}, {1, 1, 1, -1}, {1, 0, 0, -1}};
+static evdd_value_type g_mat_type;
+static int g_mat_gbc = 0;
+static int g_mat_calls = 0;
+
+static EVDD mat_scale(EVDD e, double c) {
+    return c == 0 ? evdd_false()
+                  : evdd_scalar_mul(e, intern_dbl(g_mat_type, c));
+}
+
+static EVDD mat_op(unsigned level, EVDD low, EVDD high, size_t param) {
+    const double *m = g_mat[param];
+    ++g_mat_calls;
+    if (g_mat_gbc)
+        evdd_value_gbc();
+    EVDD l = evdd_add(mat_scale(low, m[0]), mat_scale(high, m[1]));
+    EVDD_PUSHREF(l.node);
+    EVDD h = evdd_add(mat_scale(low, m[2]), mat_scale(high, m[3]));
+    EVDD_PUSHREF(h.node);
+    EVDD res = evdd_makenode(level, l, h);
+    EVDD_POPREF(2);
+    return res;
+}
+
+static void mat_dense(double *d, unsigned target, unsigned cmask,
+                      const double *m) {
+    int t = 1 << (OPS_N - 1 - target);
+    for (int x = 0; x < OPS_SIZE; x++) {
+        int on = !(x & t);
+        for (int l = 0; l < OPS_N; l++)
+            if ((cmask >> l & 1) && !(x >> (OPS_N - 1 - l) & 1))
+                on = 0;
+        if (on) {
+            double a = d[x], b = d[x | t];
+            d[x] = m[0] * a + m[1] * b;
+            d[x | t] = m[2] * a + m[3] * b;
+        }
+    }
+}
+
+static void test_ops_operation(void) {
+    printf("\n== evdd_operation ==\n");
+    evdd_value_type td = ops_setup(50);
+    g_mat_type = td;
+    double d[OPS_SIZE];
+    int ok = 1;
+
+    /* Every target with every control set, controls listed deepest first. */
+    for (unsigned target = 0; target < OPS_N; target++) {
+        for (unsigned cmask = 0; cmask < OPS_SIZE; cmask++) {
+            if (cmask >> target & 1)
+                continue;
+            unsigned controls[OPS_N];
+            int nc = 0;
+            for (int l = OPS_N - 1; l >= 0; l--)
+                if (cmask >> l & 1)
+                    controls[nc++] = (unsigned)l;
+            size_t gate = rng() % 3;
+            random_dense(d);
+            EVDD f = evdd_addref(from_dense(td, d, 0, 0));
+            EVDD r = evdd_operation(f, target, controls, nc, mat_op, gate);
+            mat_dense(d, target, cmask, g_mat[gate]);
+            ok &= same_dense(r, d);
+            evdd_delref(f);
+        }
+        evdd_value_gbc();
+    }
+    EXPECT(ok, "operation: all targets and control sets match dense");
+
+    /* A gate sequence on one state, collecting between gates. */
+    for (int x = 0; x < OPS_SIZE; x++) d[x] = x == 0;
+    EVDD s = evdd_addref(from_dense(td, d, 0, 0));
+    for (int k = 0; k < 200; k++) {
+        unsigned t = rng() % OPS_N, c = rng() % OPS_N;
+        size_t gate = rng() % 3;
+        int nc = c != t && (rng() & 1);
+        if (gate == 1) { /* keep amplitudes in range */
+            for (int x = 0; x < OPS_SIZE; x++) d[x] *= 0.5;
+            EVDD half = evdd_addref(evdd_scalar_mul(s, intern_dbl(td, 0.5)));
+            evdd_delref(s);
+            s = half;
+        }
+        EVDD r = evdd_addref(evdd_operation(s, t, &c, nc, mat_op, gate));
+        evdd_delref(s);
+        s = r;
+        mat_dense(d, t, nc ? 1u << c : 0, g_mat[gate]);
+        if (k % 7 == 0)
+            evdd_value_gbc();
+    }
+    EXPECT(same_dense(s, d), "operation: gate sequence matches dense");
+    EXPECT(g_error_count == 0, "operation: no errors reported");
+    evdd_delref(s);
+    ops_teardown();
+
+    td = ops_setup(5000);
+    g_mat_type = td;
+    random_dense(d);
+    EVDD f = from_dense(td, d, 0, 0);
+    EVDD r1 = evdd_operation(f, 3, NULL, 0, mat_op, 0);
+    g_mat_calls = 0;
+    EVDD r2 = evdd_operation(evdd_scalar_mul(f, intern_dbl(td, 2.0)), 3, NULL,
+                             0, mat_op, 0);
+    EXPECT(g_mat_calls == 0 && r2.node == r1.node,
+           "operation: a scaled operand is answered from the cache");
+    evdd_operation(f, 3, NULL, 0, mat_op, 2);
+    EXPECT(g_mat_calls > 0, "operation: param is part of the cache key");
+    EVDD x2 = evdd_operation(r1, 3, NULL, 0, mat_op, 0);
+    EXPECT(x2.node == f.node && nearly(get_dbl(x2.w), get_dbl(f.w)),
+           "operation: X twice is the same node");
+    EXPECT(EVDDISFALSE(evdd_operation(evdd_false(), 0, NULL, 0, mat_op, 0)),
+           "operation: FALSE stays FALSE");
+
+    unsigned same = 3, twice[2] = {1, 1};
+    reset_errors();
+    evdd_operation(f, 3, &same, 1, mat_op, 0);
+    EXPECT(g_last_error == BDD_VARSET, "operation: target as control rejected");
+    reset_errors();
+    evdd_operation(f, 3, twice, 2, mat_op, 0);
+    EXPECT(g_last_error == BDD_VARSET, "operation: repeated control rejected");
+    reset_errors();
+    evdd_operation(f, EVDD_MAXLEVEL, NULL, 0, mat_op, 0);
+    EXPECT(g_last_error == BDD_VAR, "operation: level out of range rejected");
+    reset_errors();
+    evdd_operation(f, 3, NULL, 0, NULL, 0);
+    EXPECT(g_last_error == BDD_OP, "operation: NULL callback rejected");
+    reset_errors();
+    g_mat_gbc = 1;
+    evdd_operation(evdd_const(intern_dbl(td, 7.0)), 5, NULL, 0, mat_op, 1);
+    g_mat_gbc = 0;
+    EXPECT(g_last_error == BDD_OP,
+           "operation: evdd_value_gbc from the callback is refused");
+    EXPECT(evddrefstacktop == 0, "operation: reference stack is balanced");
+    ops_teardown();
+}
+
+/* Out of memory at each allocation evdd_operation makes. */
+static void test_ops_out_of_memory(void) {
+    printf("\n== operations: out of memory ==\n");
+    evdd_value_type td = ops_setup(50);
+    g_mat_type = td;
+    EVDD f = evdd_addref(evdd_makenode(1, unit_const_dbl(td), evdd_const(intern_dbl(td, 2.0))));
+    const unsigned controls[] = {0, 2};
+    int ok = 1;
+
+    /* The control lists: two arrays, then the table of level lists. */
+    for (int k = 0; k < 4; k++) {
+        evdd_operator_done(); /* drops the table */
+        evdd_operator_init(50);
+        reset_errors();
+        g_fail_alloc = k;
+        EVDD r = evdd_operation(f, 1, controls, 2, mat_op, 0);
+        int fired = g_fail_alloc < 0;
+        g_fail_alloc = -1;
+        ok &= !OOM_HOOK || (fired && EVDDISFALSE(r) && g_error_count == 1 &&
+                            g_last_error == BDD_MEMORY && evddrefstacktop == 0);
+        reset_errors();
+        r = evdd_operation(f, 1, controls, 2, mat_op, 0);
+        ok &= !EVDDISFALSE(r) && g_error_count == 0;
+    }
+    EXPECT(ok, "operation: BDD_MEMORY, and a retry works");
+    evdd_delref(f);
+    ops_teardown();
+}
+
 /* ------------------------------------------------------------------------=
  * main
  * ---------------------------------------------------------------------= */
@@ -3365,6 +3530,8 @@ int main(void) {
     test_node_table_limits();
     test_operator_out_of_memory();
     test_ops_mul_add();
+    test_ops_operation();
+    test_ops_out_of_memory();
 
     printf("\n----------------------------------------\n");
     printf("passed=%d failed=%d\n", g_passed, g_failed);

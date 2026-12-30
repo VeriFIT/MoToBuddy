@@ -126,6 +126,39 @@ EVDD evdd_mul(EVDD a, EVDD b);
 /** Pointwise a + b. */
 EVDD evdd_add(EVDD a, EVDD b);
 
+/* -------------------------------------------------------------------------
+ * Gate-style operation (cf. mtbdd_operation, mtbdd_operation_param)
+ * ---------------------------------------------------------------------- */
+
+/**
+ * New subdiagram for one node at the target level, given its two cofactors.
+ * Normally ends in @c evdd_makenode(level, ...). Both cofactors stay alive
+ * during the call; protect your own intermediate results with
+ * @c evdd_addref / @c evdd_delref (or EVDD_PUSHREF).
+ *
+ * Must be linear in (low, high) and depend only on its arguments: incoming
+ * weights are taken out before the call and results are cached. Every gate
+ * given by a 2x2 matrix is linear.
+ */
+typedef EVDD (*evdd_operation_op)(unsigned int level, EVDD low, EVDD high,
+                                  size_t param);
+
+/**
+ * Apply @p op at level @p target of @p f wherever all controls are 1.
+ *
+ * Levels that @p f skips are expanded, so @p op also runs where the diagram
+ * does not depend on the target. Unlike mtbdd_operation, the target is a
+ * separate argument and the controls may come in any order, on either side
+ * of the target.
+ *
+ * @param controls  @p ncontrols levels; may be NULL if @p ncontrols is 0.
+ * @param param     Passed to @p op unchanged; part of the cache key.
+ * @return The result, or @c evdd_false after BDD_VARSET (a repeated control,
+ *         or the target among the controls) or BDD_VAR (level out of range).
+ */
+EVDD evdd_operation(EVDD f, unsigned int target, const unsigned int *controls,
+                    int ncontrols, evdd_operation_op op, size_t param);
+
 #ifdef __cplusplus
 }
 #endif

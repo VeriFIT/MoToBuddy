@@ -20,13 +20,14 @@ extern int bdd_error(int);
 extern unsigned int bdderrorcount; /* kernel.h */
 
 static EvddCache evdd_applycache; /* evdd_apply */
-static EvddCache evdd_opcache;    /* evdd_mul and evdd_add */
+static EvddCache evdd_opcache;    /* evdd_mul, evdd_add, evdd_operation */
 
 /* EvddCacheData.kind */
 enum {
     EVDD_OP_APPLY,
     EVDD_OP_MUL,
-    EVDD_OP_ADD
+    EVDD_OP_ADD,
+    EVDD_OP_OPERATION
 };
 
 static int evdd_op_running = 0;
@@ -121,6 +122,87 @@ static void evdd_cache_put(EvddCache *cache, EvddCacheData *entry, int kind,
 }
 
 /* -------------------------------------------------------------------------
+ * Level lists
+ *
+ * evdd_operation caches on the levels it still has to visit. Each distinct
+ * list gets an id, exact rather than hashed so that two lists never share a
+ * cache key. A list is a pair (first level, id of the rest); 0 is empty.
+ * ---------------------------------------------------------------------- */
+
+typedef struct {
+    unsigned int key; /* level * 2 + (level is the target) */
+    int rest;
+    int next; /* hash chain */
+} EvddLevelList;
+
+static EvddLevelList *evdd_levels = NULL;
+static int *evdd_levels_bucket = NULL;
+static int evdd_levels_num = 0;  /* used entries, entry 0 included */
+static int evdd_levels_size = 0; /* entries and buckets; a power of two */
+
+static void evdd_levels_done(void)
+{
+    free(evdd_levels);
+    free(evdd_levels_bucket);
+    evdd_levels = NULL;
+    evdd_levels_bucket = NULL;
+    evdd_levels_num = 0;
+    evdd_levels_size = 0;
+}
+
+static unsigned int evdd_levels_hash(unsigned int key, int rest)
+{
+    return HASHRANGE(HASH2(key, (unsigned)rest), evdd_levels_size);
+}
+
+/** Id of the list, or -1 after BDD_MEMORY (also if @p rest is -1). */
+static int evdd_levels_intern(unsigned int key, int rest)
+{
+    unsigned int h;
+    int i;
+
+    if (rest < 0)
+        return -1;
+    if (evdd_levels_num >= evdd_levels_size) {
+        int size = evdd_levels_size ? evdd_levels_size * 2 : 64;
+        EvddLevelList *lists;
+        int *bucket = (int *)calloc((size_t)size, sizeof(int));
+
+        if (bucket == NULL)
+            return bdd_error(BDD_MEMORY), -1;
+        lists = (EvddLevelList *)realloc(evdd_levels,
+                                         (size_t)size * sizeof(EvddLevelList));
+        if (lists == NULL) {
+            free(bucket);
+            return bdd_error(BDD_MEMORY), -1;
+        }
+        free(evdd_levels_bucket);
+        evdd_levels = lists;
+        evdd_levels_bucket = bucket;
+        evdd_levels_size = size;
+        if (evdd_levels_num == 0)
+            evdd_levels_num = 1;
+        for (i = 1; i < evdd_levels_num; i++) {
+            h = evdd_levels_hash(lists[i].key, lists[i].rest);
+            lists[i].next = bucket[h];
+            bucket[h] = i;
+        }
+    }
+
+    h = evdd_levels_hash(key, rest);
+    for (i = evdd_levels_bucket[h]; i != 0; i = evdd_levels[i].next)
+        if (evdd_levels[i].key == key && evdd_levels[i].rest == rest)
+            return i;
+
+    i = evdd_levels_num++;
+    evdd_levels[i].key = key;
+    evdd_levels[i].rest = rest;
+    evdd_levels[i].next = evdd_levels_bucket[h];
+    evdd_levels_bucket[h] = i;
+    return i;
+}
+
+/* -------------------------------------------------------------------------
  * Operator init / done / reset / resize
  * ---------------------------------------------------------------------- */
 
@@ -150,6 +232,7 @@ void evdd_operator_done(void)
         return;
     EvddCache_done(&evdd_applycache);
     EvddCache_done(&evdd_opcache);
+    evdd_levels_done();
     evdd_op_running = 0;
 }
 
@@ -476,5 +559,187 @@ EVDD evdd_add(EVDD a, EVDD b)
     walk = evdd_walk_begin(a, b);
     res = evdd_add_rec(a, b, evdd_value_unit_from_pair(a.w, b.w));
     evdd_walk_end(walk);
+    return res;
+}
+
+/* -------------------------------------------------------------------------
+ * Gate-style operation
+ * ---------------------------------------------------------------------- */
+
+typedef struct {
+    evdd_operation_op op;
+    size_t param;
+    evdd_value_id one;
+    unsigned int target;
+    const unsigned int *upper; /* controls above the target, increasing */
+    const int *list;           /* list[i]: id of the levels from upper[i] on */
+    int nupper;
+    int has_lower;             /* controls below the target: */
+    EVDD on;                   /*   1 where they are all 1, else 0 */
+    EVDD off;                  /*   1 - on */
+} EvddOperation;
+
+static EVDD evdd_operation_rec(EVDD f, int i, const EvddOperation *o);
+
+/** Result at a target node @p f (incoming weight one). */
+static EVDD evdd_operation_target(EVDD f, const EvddOperation *o)
+{
+    EVDD low, high, res, keep;
+
+    evdd_edge_split(f, o->target, &low, &high);
+    evdd_keep(low);
+    evdd_keep(high);
+    res = o->op(o->target, low, high, o->param);
+    EVDD_POPREF(2);
+    if (!o->has_lower)
+        return res;
+
+    /* on * op(f) + off * f */
+    evdd_keep(res);
+    res = evdd_mul_rec(o->on, res, o->one);
+    evdd_keep(res);
+    keep = evdd_mul_rec(o->off, f, o->one);
+    evdd_keep(keep);
+    res = evdd_add_rec(res, keep, o->one);
+    EVDD_POPREF(3);
+    return res;
+}
+
+/** @p i controls above the target are already known to be 1. */
+static EVDD evdd_operation_rec(EVDD f, int i, const EvddOperation *o)
+{
+    EvddCacheData *entry;
+    EVDD res, low, high, key;
+    evdd_value_id w = f.w;
+    unsigned int stop = i < o->nupper ? o->upper[i] : o->target;
+    unsigned int level;
+    int hit;
+
+    if (evdd_value_is_zero(w))
+        return evdd_false();
+
+    /* Linear: solve for incoming weight one, then scale. */
+    f.w = o->one;
+    key.node = o->list[i];
+    key.w = EVDD_VALUE_ZERO;
+    entry = evdd_cache_find(&evdd_opcache, EVDD_OP_OPERATION, f, key,
+                            (size_t)o->op, o->param, &hit);
+    if (hit)
+        return evdd_edge_scale(evdd_cache_result(entry), w);
+
+    level = EVDDLEVEL(f.node);
+    if (level >= stop && i == o->nupper) {
+        res = evdd_operation_target(f, o);
+    } else {
+        if (level > stop)
+            level = stop;
+        evdd_edge_split(f, level, &low, &high);
+        if (level < stop) {
+            low = evdd_operation_rec(low, i, o);
+            evdd_keep(low);
+            high = evdd_operation_rec(high, i, o);
+        } else { /* a control: its low side stays as it is */
+            evdd_keep(low);
+            high = evdd_operation_rec(high, i + 1, o);
+        }
+        evdd_keep(high);
+        res = evdd_makenode(level, low, high);
+        EVDD_POPREF(2);
+    }
+
+    evdd_cache_put(&evdd_opcache, entry, EVDD_OP_OPERATION, f, key,
+                   (size_t)o->op, o->param, res);
+    return evdd_edge_scale(res, w);
+}
+
+static int evdd_level_cmp(const void *a, const void *b)
+{
+    unsigned int x = *(const unsigned int *)a, y = *(const unsigned int *)b;
+    return (x > y) - (x < y);
+}
+
+EVDD evdd_operation(EVDD f, unsigned int target, const unsigned int *controls,
+                    int ncontrols, evdd_operation_op op, size_t param)
+{
+    EvddOperation o;
+    unsigned int *sorted;
+    int *list;
+    EVDD res = evdd_false();
+    EvddWalk walk;
+    int i, id, err = 0;
+
+    if (!evdd_op_check("evdd_operation", op != NULL, f, f))
+        return evdd_false();
+    if (ncontrols < 0 || (ncontrols > 0 && controls == NULL)) {
+        bdd_error(BDD_VARSET);
+        return evdd_false();
+    }
+
+    sorted = (unsigned int *)malloc(((size_t)ncontrols + 1) * sizeof(*sorted));
+    list = (int *)malloc(((size_t)ncontrols + 1) * sizeof(*list));
+    if (sorted == NULL || list == NULL) {
+        bdd_error(BDD_MEMORY);
+        goto out;
+    }
+    if (ncontrols > 0)
+        memcpy(sorted, controls, (size_t)ncontrols * sizeof(*sorted));
+    qsort(sorted, (size_t)ncontrols, sizeof(*sorted), evdd_level_cmp);
+
+    if (target >= EVDD_MAXLEVEL)
+        err = BDD_VAR;
+    o.nupper = 0;
+    for (i = 0; i < ncontrols && !err; i++) {
+        if (sorted[i] >= EVDD_MAXLEVEL)
+            err = BDD_VAR;
+        else if (sorted[i] == target || (i > 0 && sorted[i] == sorted[i - 1]))
+            err = BDD_VARSET;
+        else if (sorted[i] < target)
+            o.nupper++;
+    }
+    if (err) {
+        bdd_error(err);
+        goto out;
+    }
+    if (evdd_value_is_zero(f.w))
+        goto out;
+
+    /* Ids of the levels still ahead, for the cache key. */
+    id = 0;
+    for (i = ncontrols - 1; i >= o.nupper; i--)
+        id = evdd_levels_intern(sorted[i] * 2, id);
+    id = evdd_levels_intern(target * 2 + 1, id);
+    list[o.nupper] = id;
+    for (i = o.nupper - 1; i >= 0; i--)
+        list[i] = id = evdd_levels_intern(sorted[i] * 2, id);
+    if (id < 0)
+        goto out;
+
+    o.op = op;
+    o.param = param;
+    o.one = evdd_value_unit(f.w);
+    o.target = target;
+    o.upper = sorted;
+    o.list = list;
+    o.has_lower = ncontrols > o.nupper;
+
+    walk = evdd_walk_begin(f, f);
+    if (o.has_lower) {
+        EVDD one = evdd_const(o.one);
+
+        o.on = one;
+        o.off = evdd_false();
+        for (i = ncontrols - 1; i >= o.nupper; i--) {
+            o.on = evdd_makenode(sorted[i], evdd_false(), o.on);
+            evdd_keep(o.on);
+            o.off = evdd_makenode(sorted[i], one, o.off);
+            evdd_keep(o.off);
+        }
+    }
+    res = evdd_operation_rec(f, 0, &o);
+    evdd_walk_end(walk);
+
+out:
+    free(sorted);
+    free(list);
     return res;
 }
