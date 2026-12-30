@@ -454,6 +454,7 @@ void *mtbdd_getTerminalValue(BDD terminal){
          terminal, LEVEL(terminal), 
          HIGH(terminal), LOW(terminal));
       bdd_error(BDD_OP); // TODO add better error
+      return NULL;
     }
     switch(domaintype){
         case INTVAL:
@@ -485,6 +486,7 @@ void *mtbdd_getvaluep(BddNode* node){
       printf("Error: trying to get terminal value of non-terminal node BddNode %d with level %d, high %d, low %d\n", 
          node->hash, node->level, node->high, node->low);   
       bdd_error(BDD_OP); // TODO add better error
+      return NULL;
    }
     switch(domaintype){
         case INTVAL:

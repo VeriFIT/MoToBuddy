@@ -2499,6 +2499,23 @@ static void test_terminal_edge_cases() {
     EXPECT(rewired_ok && LOW(node) == lo && HIGH(node) == hi,
            "set_decision rewires LOW/HIGH in place and returns the node");
 
+    /* CUSTOM domain: after the error on an internal node, no value is
+     * read (#46). The node's HIGH overlays the value index, so fill the
+     * value table up to that slot: a read there finds another terminal's
+     * value rather than an empty slot. */
+    std::vector<BDD> fill;
+    while (mtbddTerminalUsed <= HIGH(node))
+        fill.push_back(bdd_addref(make_int_leaf(f, 1000 + (int)fill.size())));
+    g_mtbdd_error = 0;
+    void *cv = mtbdd_getTerminalValue(node);
+    bool cv_err = g_mtbdd_error == BDD_OP;
+    g_mtbdd_error = 0;
+    void *cp = mtbdd_getvaluep(&bddnodes[node]);
+    EXPECT(cv_err && g_mtbdd_error == BDD_OP && cv == nullptr && cp == nullptr,
+           "getTerminalValue and getvaluep on an internal CUSTOM node report BDD_OP and return NULL");
+    for (BDD b : fill)
+        bdd_delref(b);
+
     /* A slot shaped like a free-list entry (low == -1 overlays the type)
      * or one with a stale value index is not a live terminal. */
     BddNode fake;
@@ -2546,12 +2563,11 @@ static void test_terminal_edge_cases() {
     g_mtbdd_error = 0;
     void *pv = mtbdd_getTerminalValue(in);
     EXPECT(g_mtbdd_error == BDD_OP, "getTerminalValue on an internal node reports BDD_OP");
-    XFAIL_EXPECT(pv == nullptr,
-                 "getTerminalValue on an internal node returns NULL after the error");
+    EXPECT(pv == nullptr, "getTerminalValue on an internal node returns NULL after the error");
     g_mtbdd_error = 0;
     void *pn = mtbdd_getvaluep(&bddnodes[in]);
     EXPECT(g_mtbdd_error == BDD_OP, "getvaluep on an internal node reports BDD_OP");
-    XFAIL_EXPECT(pn == nullptr, "getvaluep on an internal node returns NULL after the error");
+    EXPECT(pn == nullptr, "getvaluep on an internal node returns NULL after the error");
 
     /* INTVAL keeps values in the node, so there is no value table. */
     EXPECT(mtbdd_insertvalue(&v5) == -1, "insertvalue in the INTVAL domain returns -1");
