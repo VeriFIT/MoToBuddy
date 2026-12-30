@@ -503,6 +503,10 @@ static void test_apply_guarded() {
  * Tests: ITE
  * ---------------------------------------------------------------------= */
 
+/* Error hook that records the last error code instead of aborting. */
+static int g_mtbdd_error = 0;
+static void record_mtbdd_error(int e) { g_mtbdd_error = e; }
+
 static void test_ite() {
     printf("\n== mtbdd_ite ==\n");
     Fixture f = setup_custom(3);
@@ -540,13 +544,34 @@ static void test_ite() {
      * Use non-terminal g,h so different f yield different results. */
     BDD ga = bdd_makenode(1, a, b);
     BDD ha = bdd_makenode(1, b, a);
-    BDD y = bdd_makenode(0, t0, t1);
-    BDD z = bdd_makenode(0, t1, t2);
+    BDD y = bdd_makenode(0, 0, 1);
+    BDD z = bdd_makenode(0, 1, 0);
     BDD r1 = mtbdd_ite(y, ga, ha);
     BDD r2 = mtbdd_ite(y, ga, ha);
     EXPECT(r1 == r2, "ite cache hit returns same node for identical (f,g,h)");
     BDD r3 = mtbdd_ite(z, ga, ha);
     EXPECT(r3 != r1, "ite with different f does not reuse wrong cache entry");
+
+    /* f must be a Boolean BDD: a non-0/1 leaf in f is BDD_ILLBDD, also on
+     * the second call (the bad result is not cached), and a valid call
+     * afterwards still works. */
+    bdd_error_hook(record_mtbdd_error);
+    BDD bad_f = bdd_addref(bdd_makenode(0, t1, 1));
+    g_mtbdd_error = 0;
+    BDD nb1 = mtbdd_ite(bad_f, a, b);
+    bool nb1_ok = g_mtbdd_error == BDD_ILLBDD && nb1 == 0;
+    g_mtbdd_error = 0;
+    BDD nb2 = mtbdd_ite(bad_f, a, b);
+    EXPECT(nb1_ok && g_mtbdd_error == BDD_ILLBDD && nb2 == 0,
+           "ite with a non-Boolean f reports BDD_ILLBDD and returns 0, every time");
+    g_mtbdd_error = 0;
+    BDD ok = mtbdd_ite(y, a, b);
+    EXPECT(g_mtbdd_error == 0 && LOW(ok) == b && HIGH(ok) == a,
+           "ite after a non-Boolean f still works");
+    EXPECT(mtbdd_ite(bad_f, a, a) == a && g_mtbdd_error == 0,
+           "ite(f, g, g) returns g without looking at f");
+    bdd_delref(bad_f);
+    bdd_error_hook(bdd_default_errhandler);
 
     teardown();
 }
@@ -1137,8 +1162,6 @@ static void test_differential() {
 }
 
 /* Argument checks: invalid nodes, NULL operations, and use before init. */
-static int g_mtbdd_error = 0;
-static void record_mtbdd_error(int e) { g_mtbdd_error = e; }
 
 static void test_mtbdd_argument_checks() {
     printf("\n== argument checks ==\n");

@@ -1063,6 +1063,10 @@ BDD mtbdd_set_decision(BDD f, BDD g, BDD h){
    return f;
 }
 
+/* Set by mtbdd_ite_rec when the condition f reaches an MTBDD leaf other
+ * than 0 or 1: f must be a Boolean BDD. */
+static int mtbdd_ite_nonbool;
+
 BDD mtbdd_ite(BDD f, BDD g, BDD h){
    BDD res;
 
@@ -1070,8 +1074,12 @@ BDD mtbdd_ite(BDD f, BDD g, BDD h){
    CHECKa(g, bddfalse);
    CHECKa(h, bddfalse);
 
-
+   mtbdd_ite_nonbool = 0;
    res = mtbdd_ite_rec(f,g,h);
+   if (mtbdd_ite_nonbool) {
+      bdd_error(BDD_ILLBDD);
+      return bddfalse;
+   }
    return res;
 }
 
@@ -1085,6 +1093,12 @@ BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
    if (ISONE(f))
       return g;
    if(g == h){
+      return g;
+   }
+   if (ISTERMINAL(f)) {
+      /* Not a Boolean condition: its LOW/HIGH hold a value index, not
+       * children. Flag it for mtbdd_ite and return any valid node. */
+      mtbdd_ite_nonbool = 1;
       return g;
    }
 
@@ -1150,7 +1164,10 @@ BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
 
    POPREF(2);
 
-   BddCache_store(entry, &mtbdd_cache_ite, f, g, h, res);
+   /* A result built from a non-Boolean f is garbage: keep it out of the
+    * cache so that a later call reports the error again. */
+   if (!mtbdd_ite_nonbool)
+      BddCache_store(entry, &mtbdd_cache_ite, f, g, h, res);
    return res;
 
 }

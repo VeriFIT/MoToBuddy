@@ -59,6 +59,9 @@ PASS: ite(false,g,h) returns h
 PASS: ite(true,g,h) returns g
 PASS: ite cache hit returns same node for identical (f,g,h)
 PASS: ite with different f does not reuse wrong cache entry
+PASS: ite with a non-Boolean f reports BDD_ILLBDD and returns 0, every time
+PASS: ite after a non-Boolean f still works
+PASS: ite(f, g, g) returns g without looking at f
 
 == mtbdd_operation ==
 PASS: built 4-leaf tree
@@ -335,5 +338,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=225 failed=0 xfailed=5
+passed=228 failed=0 xfailed=5
 All tests passed.
