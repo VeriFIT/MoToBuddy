@@ -1,6 +1,6 @@
 /**
  * @file evddtest.cpp
- * @brief Unit tests for evdd_value (registry, intern, algebra, normalize).
+ * @brief Unit tests for the EVDD value layer, kernel and operations.
  *
  * Spec for test-driven implementation of src/evdd_value.c. Run:
  *   ./evddtest
@@ -3142,6 +3142,162 @@ static void test_operator_out_of_memory(void) {
 }
 
 /* ------------------------------------------------------------------------=
+ * Operations against a dense reference
+ * ---------------------------------------------------------------------= */
+
+#define OPS_N 6
+#define OPS_SIZE (1 << OPS_N)
+
+static unsigned g_rng = 1;
+static unsigned rng(void) {
+    g_rng = g_rng * 1103515245u + 12345u;
+    return (g_rng >> 16) & 0x7fff;
+}
+
+/** Value at assignment @p x; level 0 is the most significant bit. */
+static double eval_dbl(EVDD e, int x) {
+    double v = get_dbl(e.w);
+    int n = e.node;
+    while (!EVDDISCONST(n)) {
+        int bit = (x >> (OPS_N - 1 - (int)EVDDLEVEL(n))) & 1;
+        v *= get_dbl(bit ? EVDDWHIGH(n) : EVDDWLOW(n));
+        n = bit ? EVDDHIGH(n) : EVDDLOW(n);
+    }
+    return v;
+}
+
+static int same_dense(EVDD e, const double *d) {
+    for (int x = 0; x < OPS_SIZE; x++)
+        if (!nearly(eval_dbl(e, x), d[x]))
+            return 0;
+    return 1;
+}
+
+static EVDD from_dense(evdd_value_type td, const double *d, int level, int x) {
+    if (level == OPS_N)
+        return d[x] == 0.0 ? evdd_false() : evdd_const(intern_dbl(td, d[x]));
+    EVDD low = evdd_addref(from_dense(td, d, level + 1, x));
+    EVDD high = evdd_addref(
+        from_dense(td, d, level + 1, x | (1 << (OPS_N - 1 - level))));
+    EVDD res = evdd_makenode((unsigned)level, low, high);
+    evdd_delref(low);
+    evdd_delref(high);
+    return res;
+}
+
+/** Many zeros and repeats, so that levels are skipped. */
+static void random_dense(double *d) {
+    static const double pool[] = {0, 0, 0, 1, 1, 2, -1, 0.5, 4, -2};
+    unsigned ignore = rng() % OPS_SIZE;
+    for (int x = 0; x < OPS_SIZE; x++)
+        d[x] = pool[rng() % 10];
+    for (int x = 0; x < OPS_SIZE; x++)
+        d[x] = d[x & ~(int)ignore];
+}
+
+static evdd_value_type ops_setup(int nodes) {
+    evdd_init(nodes);
+    evdd_value_type td = register_dbl_type();
+    evdd_set_normalization(td, EVDD_NORMALIZE_MAX_MAGNITUDE);
+    reset_errors();
+    return td;
+}
+
+static void ops_teardown(void) {
+    evdd_done();
+    teardown_values();
+}
+
+static void test_ops_mul_add(void) {
+    printf("\n== evdd_mul / evdd_add / evdd_scalar_mul ==\n");
+    evdd_value_type td = ops_setup(50); /* small: collections happen inside */
+    double da[OPS_SIZE], db[OPS_SIZE], dc[OPS_SIZE];
+    int mul_ok = 1, add_ok = 1, scale_ok = 1, sub_ok = 1;
+
+    for (int round = 0; round < 60; round++) {
+        random_dense(da);
+        random_dense(db);
+        EVDD a = evdd_addref(from_dense(td, da, 0, 0));
+        EVDD b = evdd_addref(from_dense(td, db, 0, 0));
+        for (int x = 0; x < OPS_SIZE; x++) dc[x] = da[x] * db[x];
+        mul_ok &= same_dense(evdd_mul(a, b), dc);
+        for (int x = 0; x < OPS_SIZE; x++) dc[x] = da[x] + db[x];
+        add_ok &= same_dense(evdd_add(a, b), dc);
+        for (int x = 0; x < OPS_SIZE; x++) dc[x] = -3.0 * da[x];
+        scale_ok &= same_dense(evdd_scalar_mul(a, intern_dbl(td, -3.0)), dc);
+        sub_ok &= EVDDISFALSE(
+            evdd_add(a, evdd_scalar_mul(a, intern_dbl(td, -1.0))));
+        evdd_delref(a);
+        evdd_delref(b);
+        if (round % 10 == 9)
+            evdd_value_gbc();
+    }
+    EXPECT(mul_ok, "mul: matches the dense product");
+    EXPECT(add_ok, "add: matches the dense sum");
+    EXPECT(scale_ok, "scalar_mul: matches the dense scaling");
+    EXPECT(sub_ok, "add: a + (-1)a is FALSE");
+    EXPECT(g_error_count == 0, "mul/add: no errors reported");
+
+    EVDD a = evdd_addref(from_dense(td, da, 0, 0));
+    EVDD b = evdd_addref(from_dense(td, db, 0, 0));
+    EVDD c = unit_const_dbl(td), z = evdd_false();
+    EXPECT(EVDDISFALSE(evdd_mul(a, z)) && EVDDISFALSE(evdd_mul(z, a)),
+           "mul: zero operand gives FALSE");
+    EVDD r = evdd_mul(c, a);
+    EXPECT(r.node == a.node && r.w == a.w, "mul: one is the identity");
+    r = evdd_add(z, a);
+    EXPECT(r.node == a.node && r.w == a.w, "add: zero is the identity");
+    EXPECT(EVDDISFALSE(evdd_scalar_mul(a, EVDD_VALUE_ZERO)),
+           "scalar_mul: zero gives FALSE");
+    evdd_delref(a);
+    evdd_delref(b);
+    ops_teardown();
+
+    /* Scaled operands reuse the cached walk (power-of-two scales: exact). */
+    td = ops_setup(5000);
+    a = from_dense(td, da, 0, 0);
+    b = from_dense(td, db, 0, 0);
+    EVDD p = evdd_mul(a, b), s = evdd_add(a, b);
+    int before = evddproduced;
+    evdd_value_id two = intern_dbl(td, 2.0);
+    EVDD p2 = evdd_mul(evdd_scalar_mul(b, two), evdd_scalar_mul(a, two));
+    EVDD s2 = evdd_add(evdd_scalar_mul(b, two), evdd_scalar_mul(a, two));
+    EXPECT(p2.node == p.node && nearly(get_dbl(p2.w), 4 * get_dbl(p.w)),
+           "mul: scaled operands give the same node, scaled weight");
+    EXPECT(s2.node == s.node && nearly(get_dbl(s2.w), 2 * get_dbl(s.w)),
+           "add: scaled operands give the same node, scaled weight");
+    EXPECT(evddproduced == before, "mul/add: scaled operands build no nodes");
+    ops_teardown();
+
+    evdd_init(64);
+    evdd_value_type ti = register_int_type();
+    evdd_set_normalization(ti, EVDD_NORMALIZE_FIRST_NONZERO);
+    EVDD x = evdd_makenode(0, evdd_const(intern_int(ti, 2)), evdd_false());
+    EVDD y = evdd_makenode(0, evdd_false(), evdd_const(intern_int(ti, 1)));
+    y = evdd_scalar_mul(y, intern_int(ti, 4));
+    x = evdd_scalar_mul(x, intern_int(ti, 1));
+    EVDD i6 = evdd_add(x, y); /* (2, 4): 4/2 is exact */
+    EXPECT(get_int(evdd_value_mul(i6.w, EVDDWHIGH(i6.node))) == 4 &&
+               get_int(evdd_value_mul(i6.w, EVDDWLOW(i6.node))) == 2,
+           "add: integer weights with an exact ratio");
+    /* Weights 2 and 3: 3/2 truncates to 1, so the ratio must not be used. */
+    EVDD u = evdd_makenode(1, evdd_const(intern_int(ti, 2)), evdd_false());
+    EVDD v = evdd_makenode(1, evdd_const(intern_int(ti, 3)),
+                           evdd_const(intern_int(ti, 15)));
+    EVDD uv = evdd_add(u, v); /* (2,0) + (3,15) = (5,15) */
+    EXPECT(get_int(evdd_value_mul(uv.w, EVDDWLOW(uv.node))) == 5 &&
+               get_int(evdd_value_mul(uv.w, EVDDWHIGH(uv.node))) == 15,
+           "add: integer weights with a truncating ratio");
+    v = evdd_makenode(1, evdd_const(intern_int(ti, 3)),
+                      evdd_const(intern_int(ti, 30)));
+    uv = evdd_add(evdd_scalar_mul(u, intern_int(ti, 6)), v); /* 3/12 is 0 */
+    EXPECT(get_int(evdd_value_mul(uv.w, EVDDWLOW(uv.node))) == 15 &&
+               get_int(evdd_value_mul(uv.w, EVDDWHIGH(uv.node))) == 30,
+           "add: integer weights with a ratio of zero");
+    ops_teardown();
+}
+
+/* ------------------------------------------------------------------------=
  * main
  * ---------------------------------------------------------------------= */
 
@@ -3208,6 +3364,7 @@ int main(void) {
     test_kernel_argument_checks();
     test_node_table_limits();
     test_operator_out_of_memory();
+    test_ops_mul_add();
 
     printf("\n----------------------------------------\n");
     printf("passed=%d failed=%d\n", g_passed, g_failed);

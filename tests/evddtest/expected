@@ -635,6 +635,23 @@ PASS: limits: every node survives the resize and rehash
 PASS: operator init: BDD_MEMORY for either cache, and a retry works
 PASS: operator resize: after BDD_MEMORY evdd_apply still works
 
+== evdd_mul / evdd_add / evdd_scalar_mul ==
+PASS: mul: matches the dense product
+PASS: add: matches the dense sum
+PASS: scalar_mul: matches the dense scaling
+PASS: add: a + (-1)a is FALSE
+PASS: mul/add: no errors reported
+PASS: mul: zero operand gives FALSE
+PASS: mul: one is the identity
+PASS: add: zero is the identity
+PASS: scalar_mul: zero gives FALSE
+PASS: mul: scaled operands give the same node, scaled weight
+PASS: add: scaled operands give the same node, scaled weight
+PASS: mul/add: scaled operands build no nodes
+PASS: add: integer weights with an exact ratio
+PASS: add: integer weights with a truncating ratio
+PASS: add: integer weights with a ratio of zero
+
 ----------------------------------------
-passed=457 failed=0
+passed=472 failed=0
 All tests passed.
