@@ -170,6 +170,10 @@ static void test_kernel() {
     bdd_clear_error();
     EXPECT(bdd_errstring(BDD_MEMORY) != NULL, "errstring for a known code");
     EXPECT(bdd_errstring(-1000) == NULL, "errstring for an unknown code is NULL");
+    EXPECT(bdd_errstring(BDD_NOTTERMINAL) != NULL &&
+               std::string(bdd_errstring(BDD_NOTTERMINAL)) == "Node is not an MTBDD terminal" &&
+               bdd_errstring(BDD_NOTTERMINAL - 1) == NULL,
+           "errstring covers the last code, BDD_NOTTERMINAL");
     EXPECT(bdd_errstring(0) == NULL, "errstring for success is NULL");
 
     /* Statistics. */

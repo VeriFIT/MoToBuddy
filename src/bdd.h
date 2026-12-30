@@ -412,8 +412,9 @@ extern const BDD bddtrue;
 #define BVEC_DIVZERO (-22) /* Division by zero */
 
 #define BDD_TERMTYPE (-23) /* MTBDD apply on terminals of different CUSTOM types */
+#define BDD_NOTTERMINAL (-24) /* MTBDD terminal value asked of a non-terminal node */
 
-#define BDD_ERRNUM 24
+#define BDD_ERRNUM 25
 
 /*************************************************************************
    If this file is included from a C++ compiler then the following

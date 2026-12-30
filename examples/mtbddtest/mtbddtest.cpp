@@ -2509,11 +2509,11 @@ static void test_terminal_edge_cases() {
     bool slot_filled = mtbddterminalVals.customPointers[HIGH(node)] != nullptr;
     g_mtbdd_error = 0;
     void *cv = mtbdd_getTerminalValue(node);
-    bool cv_err = g_mtbdd_error == BDD_OP;
+    bool cv_err = g_mtbdd_error == BDD_NOTTERMINAL;
     g_mtbdd_error = 0;
     void *cp = mtbdd_getvaluep(&bddnodes[node]);
-    EXPECT(slot_filled && cv_err && g_mtbdd_error == BDD_OP && cv == nullptr && cp == nullptr,
-           "getTerminalValue and getvaluep on an internal CUSTOM node report BDD_OP and return NULL");
+    EXPECT(slot_filled && cv_err && g_mtbdd_error == BDD_NOTTERMINAL && cv == nullptr && cp == nullptr,
+           "getTerminalValue and getvaluep on an internal CUSTOM node report BDD_NOTTERMINAL and return NULL");
     for (BDD b : fill)
         bdd_delref(b);
 
@@ -2563,11 +2563,11 @@ static void test_terminal_edge_cases() {
     BDD in = bdd_addref(bdd_makenode(0, i5, i6));
     g_mtbdd_error = 0;
     void *pv = mtbdd_getTerminalValue(in);
-    EXPECT(g_mtbdd_error == BDD_OP, "getTerminalValue on an internal node reports BDD_OP");
+    EXPECT(g_mtbdd_error == BDD_NOTTERMINAL, "getTerminalValue on an internal node reports BDD_NOTTERMINAL");
     EXPECT(pv == nullptr, "getTerminalValue on an internal node returns NULL after the error");
     g_mtbdd_error = 0;
     void *pn = mtbdd_getvaluep(&bddnodes[in]);
-    EXPECT(g_mtbdd_error == BDD_OP, "getvaluep on an internal node reports BDD_OP");
+    EXPECT(g_mtbdd_error == BDD_NOTTERMINAL, "getvaluep on an internal node reports BDD_NOTTERMINAL");
     EXPECT(pn == nullptr, "getvaluep on an internal node returns NULL after the error");
 
     /* INTVAL keeps values in the node, so there is no value table. */

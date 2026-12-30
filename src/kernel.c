@@ -140,7 +140,8 @@ static char *errorstrings[BDD_ERRNUM] =
   "Mismatch in bitvector size",
   "Illegal shift-left/right parameter",
   "Division by zero",
-  "Mismatched terminal types in apply" };
+  "Mismatched terminal types in apply",
+  "Node is not an MTBDD terminal" };
 
 
 /*=== OTHER INTERNAL DEFINITIONS =======================================*/

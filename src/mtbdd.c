@@ -440,23 +440,28 @@ unsigned mtbdd_terminal_hash_gbc(void *value, mtbdd_terminal_type type){
 
 /* APPLY */
 
+/* Report BDD_NOTTERMINAL for node id when its terminal value is asked
+ * for; returns NULL for the caller to pass on. */
+static void *mtbdd_value_of_nonterminal(int id)
+{
+   printf("Error: trying to get terminal value of non-terminal node %d with level %d, high %d, low %d\n",
+          id, bddnodes[id].level, bddnodes[id].high, bddnodes[id].low);
+   bdd_error(BDD_NOTTERMINAL);
+   return NULL;
+}
+
 /**
  * @brief Function to obtain pointer to the value associated with given terminal.
  * 
  * @param terminal ID of the terminal node
  * 
  * @return Pointer to the value; NULL for the constants 0 and 1, and after
- *         reporting BDD_OP for a node that is not a terminal
+ *         reporting BDD_NOTTERMINAL for a node that is not a terminal
  */
 void *mtbdd_getTerminalValue(BDD terminal){
    if(ISCONST(terminal)) {return NULL;}
-   if(!ISTERMINAL(terminal)){
-      printf("Error: trying to get terminal value of non-terminal node %d with level %d, high %d, low %d\n", 
-         terminal, LEVEL(terminal), 
-         HIGH(terminal), LOW(terminal));
-      bdd_error(BDD_OP); // TODO add better error
-      return NULL;
-    }
+   if(!ISTERMINAL(terminal))
+      return mtbdd_value_of_nonterminal(terminal);
     switch(domaintype){
         case INTVAL:
         case FLOATVAL:
@@ -479,17 +484,13 @@ void *mtbdd_getTerminalValue(BDD terminal){
  * 
  * @param node Pointer to the terminal node
  * 
- * @return Pointer to the value; NULL after reporting BDD_OP for a node that
- *         is not a terminal
+ * @return Pointer to the value; NULL after reporting BDD_NOTTERMINAL for a
+ *         node that is not a terminal
  */
 void *mtbdd_getvaluep(BddNode* node){
 
-   if(LEVELp(node) != MAXLEVEL){
-      printf("Error: trying to get terminal value of non-terminal node %d with level %d, high %d, low %d\n", 
-         (int)(node - bddnodes), node->level, node->high, node->low);
-      bdd_error(BDD_OP); // TODO add better error
-      return NULL;
-   }
+   if(LEVELp(node) != MAXLEVEL)
+      return mtbdd_value_of_nonterminal((int)(node - bddnodes));
     switch(domaintype){
         case INTVAL:
         case FLOATVAL:
