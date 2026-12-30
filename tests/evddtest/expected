@@ -631,6 +631,10 @@ PASS: limits: evdd_init large
 PASS: limits: large table grows by at most 50000 nodes, not doubled
 PASS: limits: every node survives the resize and rehash
 
+== operator caches: out of memory ==
+PASS: operator init: BDD_MEMORY for either cache, and a retry works
+PASS: operator resize: after BDD_MEMORY evdd_apply still works
+
 ----------------------------------------
-passed=455 failed=0
+passed=457 failed=0
 All tests passed.

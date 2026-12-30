@@ -51,17 +51,15 @@ void EvddCache_done(EvddCache *cache)
 
 int EvddCache_resize(EvddCache *cache, int newsize)
 {
-    free(cache->table);
-    cache->table = NULL;
+    EvddCacheData *table;
 
     newsize = bdd_prime_gte(newsize);
-    cache->table =
-        (EvddCacheData *)calloc((size_t)newsize, sizeof(EvddCacheData));
-    if (cache->table == NULL) {
-        cache->tablesize = 0;
-        return bdd_error(BDD_MEMORY);
-    }
+    table = (EvddCacheData *)calloc((size_t)newsize, sizeof(EvddCacheData));
+    if (table == NULL)
+        return bdd_error(BDD_MEMORY); /* the old table stays in use */
 
+    free(cache->table);
+    cache->table = table;
     cache->tablesize = newsize;
     cache->current_generation = 1;
     return 0;

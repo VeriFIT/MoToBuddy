@@ -3077,6 +3077,71 @@ static void test_node_table_limits(void) {
 }
 
 /* ------------------------------------------------------------------------=
+ * Failing allocations. The linker sends every malloc, calloc and realloc of
+ * the library and of this file through these (CMakeLists.txt).
+ * ---------------------------------------------------------------------= */
+
+static int g_fail_alloc = -1; /* fail the allocation after this many; -1: none */
+
+#ifdef EVDD_TEST_WRAP_ALLOC
+#define OOM_HOOK 1
+static int alloc_fails(void) { return g_fail_alloc >= 0 && g_fail_alloc-- == 0; }
+
+extern "C" {
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t n, size_t size);
+void *__real_realloc(void *p, size_t size);
+void *__wrap_malloc(size_t size) { return alloc_fails() ? NULL : __real_malloc(size); }
+void *__wrap_calloc(size_t n, size_t size) {
+    return alloc_fails() ? NULL : __real_calloc(n, size);
+}
+void *__wrap_realloc(void *p, size_t size) {
+    return alloc_fails() ? NULL : __real_realloc(p, size);
+}
+}
+#else
+#define OOM_HOOK 0
+#endif
+
+/* Out of memory in the operation caches. Without the hook (see CMakeLists.txt)
+ * no allocation fails and only the good case is checked. */
+static void test_operator_out_of_memory(void) {
+    printf("\n== operator caches: out of memory ==\n");
+    evdd_init(50);
+    evdd_value_type td = register_dbl_type();
+    evdd_set_normalization(td, EVDD_NORMALIZE_MAX_MAGNITUDE);
+    EVDD f = evdd_addref(two_var_sum_operand(td, 0, 1.0, 2.0));
+    EVDD sum = evdd_addref(evdd_apply(f, f, evdd_value_add));
+    int ok = 1;
+
+    for (int k = 0; k < 2; k++) {
+        evdd_operator_done();
+        reset_errors();
+        g_fail_alloc = k;
+        int err = evdd_operator_init(50);
+        g_fail_alloc = -1;
+        ok &= !OOM_HOOK || (err < 0 && g_last_error == BDD_MEMORY);
+        ok &= evdd_operator_init(50) == 0;
+    }
+    EXPECT(ok, "operator init: BDD_MEMORY for either cache, and a retry works");
+
+    ok = 1;
+    for (int k = 0; k < 2; k++) {
+        reset_errors();
+        g_fail_alloc = k;
+        int err = evdd_operator_resize(500);
+        g_fail_alloc = -1;
+        ok &= !OOM_HOOK || (err < 0 && g_last_error == BDD_MEMORY);
+        reset_errors();
+        EVDD again = evdd_apply(f, f, evdd_value_add);
+        ok &= g_error_count == 0 && again.node == sum.node && again.w == sum.w;
+    }
+    EXPECT(ok, "operator resize: after BDD_MEMORY evdd_apply still works");
+    evdd_done();
+    teardown_values();
+}
+
+/* ------------------------------------------------------------------------=
  * main
  * ---------------------------------------------------------------------= */
 
@@ -3142,6 +3207,7 @@ int main(void) {
     test_operator_lifecycle();
     test_kernel_argument_checks();
     test_node_table_limits();
+    test_operator_out_of_memory();
 
     printf("\n----------------------------------------\n");
     printf("passed=%d failed=%d\n", g_passed, g_failed);
