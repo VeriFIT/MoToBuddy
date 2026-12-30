@@ -159,6 +159,49 @@ typedef EVDD (*evdd_operation_op)(unsigned int level, EVDD low, EVDD high,
 EVDD evdd_operation(EVDD f, unsigned int target, const unsigned int *controls,
                     int ncontrols, evdd_operation_op op, size_t param);
 
+/* -------------------------------------------------------------------------
+ * Guarded apply (cf. mtbdd_apply_guarded, mtbdd_apply_unary_guarded)
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Decide one pair of subdiagrams: store the result in @p res and return
+ * nonzero, or return 0 to split on the topmost level. Must decide when both
+ * edges are constant. Edges carry the full weight of their path, and a zero
+ * edge is always @c evdd_false. Must depend only on its arguments.
+ */
+typedef int (*evdd_guard_op)(EVDD a, EVDD b, size_t param, EVDD *res);
+/** One-operand form of @c evdd_guard_op. */
+typedef int (*evdd_unary_guard_op)(EVDD f, size_t param, EVDD *res);
+
+/**
+ * Apply in which @p op can stop the recursion early. @p param is passed to
+ * @p op and is part of the cache key. If @p op declines a pair of constants,
+ * reports BDD_OP and takes 0 for that pair.
+ */
+EVDD evdd_apply_guarded(EVDD a, EVDD b, evdd_guard_op op, size_t param);
+EVDD evdd_apply_unary_guarded(EVDD f, evdd_unary_guard_op op, size_t param);
+
+/* -------------------------------------------------------------------------
+ * Cubes and norm
+ * ---------------------------------------------------------------------- */
+
+/**
+ * The function that is @p w where level @c levels[i] has value @c bits[i]
+ * for every i, and 0 elsewhere (a basis state, or a projector's diagonal).
+ * @p levels must be strictly increasing, else BDD_VARSET.
+ */
+EVDD evdd_cube(int n, const unsigned int *levels, const int *bits,
+               evdd_value_id w);
+
+/**
+ * Sum of |f(x)|^2 over all assignments of levels 0 .. @p nlevels - 1, as a
+ * value of f's type. Needs the abs_sq and add callbacks. @p f must not
+ * depend on a level >= @p nlevels (BDD_VAR). A type that treats small values
+ * as zero also does so for squared weights. The returned id is
+ * unreferenced; evdd_value_addref it to keep it across evdd_value_gbc.
+ */
+evdd_value_id evdd_norm2(EVDD f, int nlevels);
+
 #ifdef __cplusplus
 }
 #endif

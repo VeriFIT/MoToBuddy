@@ -669,9 +669,89 @@ Error: evdd_value_gbc called during an EVDD operation
 PASS: operation: evdd_value_gbc from the callback is refused
 PASS: operation: reference stack is balanced
 
+== evdd_apply_guarded ==
+PASS: guarded: product matches dense
+PASS: guarded: param selects another function
+PASS: unary guarded: projection matches dense
+PASS: guarded: no errors reported
+PASS: guarded: a decided root is not descended
+Error: evdd_apply_guarded: the operation left constants undecided
+Error: evdd_apply_guarded: the operation left constants undecided
+PASS: guarded: undecided constants are an error
+Error: evdd_apply_unary_guarded: the operation left constants undecided
+Error: evdd_apply_unary_guarded: the operation left constants undecided
+PASS: unary guarded: an undecided constant is an error
+
+== evdd_cube / evdd_norm2 ==
+PASS: cube: every basis state
+PASS: cube: unlisted levels are free
+PASS: norm2: counts skipped levels
+PASS: cube: no levels give a constant
+PASS: cube: unsorted levels rejected
+PASS: norm2: matches the dense sum of squares
+PASS: norm2: constant over four levels
+PASS: norm2: FALSE has norm zero
+PASS: norm2: no errors reported
+PASS: norm2: diagram deeper than nlevels
+
+== operations: failed results are not cached ==
+PASS: mul: the retry after BDD_NODENUM is right
+PASS: add: the retry after BDD_NODENUM is right
+PASS: operation: the retry after BDD_NODENUM is right
+PASS: guarded: the retry after BDD_NODENUM is right
+PASS: unary guarded: the retry after BDD_NODENUM is right
+PASS: norm2: a missing add is reported again on a retry
+
+== operations: the reference stack grows during a walk ==
+PASS: operations: same results wherever the stack grows
+
+== operations: tiny caches ==
+PASS: tiny caches: resize
+PASS: tiny caches: every operation matches dense
+PASS: tiny caches: the callback is part of the key
+PASS: larger caches: resize
+PASS: unary guarded: a repeat gives the same result
+
+== operations: every normalization strategy ==
+PASS: strategy first nonzero: every operation matches dense
+PASS: strategy low: every operation matches dense
+PASS: strategy max magnitude: every operation matches dense
+PASS: strategy L2: every operation matches dense
+
+== operations: algebra callbacks replaced before the freeze ==
+PASS: algebra change: results with the first callbacks
+PASS: algebra change: a new add is used at once
+PASS: algebra change: a new abs_sq is used at once
+
 == operations: out of memory ==
 PASS: operation: BDD_MEMORY, and a retry works
 
+== operations: invalid arguments ==
+PASS: operations: a node that is negative is BDD_ILLBDD
+PASS: operations: a node that is past the table is BDD_ILLBDD
+PASS: operations: a node that is freed is BDD_ILLBDD
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+Error: EVDD operators not initialized
+PASS: operations: BDD_RUNNING without the caches
+Error: NULL operation passed to evdd_apply_guarded
+Error: NULL operation passed to evdd_apply_unary_guarded
+PASS: guarded: NULL callback rejected
+PASS: operation: control out of range rejected
+PASS: operation: bad control list rejected
+PASS: cube: bad lists rejected
+PASS: cube: level out of range rejected
+PASS: norm2: negative nlevels rejected
+Error: EVDD value type 1 has no abs_sq function
+PASS: abs_sq: a type without the callback is BDD_OP
+PASS: operations: BDD_RUNNING after evdd_done
+
 ----------------------------------------
-passed=486 failed=0
+passed=534 failed=0
 All tests passed.

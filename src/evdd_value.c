@@ -1178,6 +1178,21 @@ evdd_value_id evdd_value_sub(evdd_value_id a, evdd_value_id b)
     return evdd_value_apply_binary(a, b, EVDDVALUESUB(t), t);
 }
 
+evdd_value_id evdd_value_abs_sq(evdd_value_id a)
+{
+    evdd_value_type t;
+
+    if (evdd_value_is_zero(a))
+        return EVDD_VALUE_ZERO;
+    t = evdd_value_get_type(a);
+    if (EVDDVALUEABSSQ(t) == NULL) {
+        printf("Error: EVDD value type %u has no abs_sq function\n", t);
+        bdd_error(BDD_OP);
+        return EVDD_VALUE_ZERO;
+    }
+    return evdd_value_intern(EVDDVALUEABSSQ(t)(evdd_value_get(a)), t);
+}
+
 /* -------------------------------------------------------------------------
  * Built-in normalization
  * ---------------------------------------------------------------------- */

@@ -227,7 +227,7 @@ examples/
   quantum_gates/        -- CX, CCX, MOSF quantum gate demo
   mtbddtest/            -- MTBDD unit tests
 tests/
-  evddtest/             -- EVDD value-layer unit tests
+  evddtest/             -- EVDD unit tests (values, kernel, operations)
 ```
 
 ---

@@ -3433,6 +3433,357 @@ static void test_ops_operation(void) {
     ops_teardown();
 }
 
+static int g_guard_calls = 0;
+
+/** param 0: product, param 1: a where b is nonzero, else 0. */
+static int guard_mul(EVDD a, EVDD b, size_t param, EVDD *res) {
+    ++g_guard_calls;
+    if (EVDDISFALSE(a) || EVDDISFALSE(b)) {
+        *res = evdd_false();
+        return 1;
+    }
+    if (EVDDISCONST(b.node)) {
+        *res = param ? a : evdd_scalar_mul(a, b.w);
+        return 1;
+    }
+    return 0;
+}
+
+static int guard_never(EVDD, EVDD, size_t, EVDD *) { return 0; }
+static int unary_never(EVDD, size_t, EVDD *) { return 0; }
+
+/** Keep f where level param is 1 (f times that variable). */
+static int guard_project(EVDD f, size_t param, EVDD *res) {
+    if (EVDDISFALSE(f)) {
+        *res = f;
+        return 1;
+    }
+    if (EVDDLEVEL(f.node) < param)
+        return 0;
+    EVDD high = f;
+    if (EVDDLEVEL(f.node) == param) {
+        high.node = EVDDHIGH(f.node);
+        high.w = evdd_value_mul(f.w, EVDDWHIGH(f.node));
+    }
+    *res = evdd_makenode((unsigned)param, evdd_false(), high);
+    return 1;
+}
+
+static void test_ops_guarded(void) {
+    printf("\n== evdd_apply_guarded ==\n");
+    evdd_value_type td = ops_setup(50);
+    double da[OPS_SIZE], db[OPS_SIZE], dc[OPS_SIZE];
+    int mul_ok = 1, mask_ok = 1, project_ok = 1;
+
+    for (int round = 0; round < 60; round++) {
+        random_dense(da);
+        random_dense(db);
+        EVDD a = evdd_addref(from_dense(td, da, 0, 0));
+        EVDD b = evdd_addref(from_dense(td, db, 0, 0));
+        for (int x = 0; x < OPS_SIZE; x++) dc[x] = da[x] * db[x];
+        mul_ok &= same_dense(evdd_apply_guarded(a, b, guard_mul, 0), dc);
+        for (int x = 0; x < OPS_SIZE; x++) dc[x] = db[x] != 0 ? da[x] : 0;
+        mask_ok &= same_dense(evdd_apply_guarded(a, b, guard_mul, 1), dc);
+        int l = round % OPS_N;
+        for (int x = 0; x < OPS_SIZE; x++)
+            dc[x] = (x >> (OPS_N - 1 - l) & 1) ? da[x] : 0;
+        project_ok &= same_dense(
+            evdd_apply_unary_guarded(a, guard_project, (size_t)l), dc);
+        evdd_delref(a);
+        evdd_delref(b);
+    }
+    EXPECT(mul_ok, "guarded: product matches dense");
+    EXPECT(mask_ok, "guarded: param selects another function");
+    EXPECT(project_ok, "unary guarded: projection matches dense");
+    EXPECT(g_error_count == 0, "guarded: no errors reported");
+
+    EVDD a = from_dense(td, da, 0, 0);
+    g_guard_calls = 0;
+    evdd_apply_guarded(a, unit_const_dbl(td), guard_mul, 0);
+    EXPECT(g_guard_calls == 1, "guarded: a decided root is not descended");
+    reset_errors();
+    EVDD one = unit_const_dbl(td);
+    EXPECT(EVDDISFALSE(evdd_apply_guarded(one, one, guard_never, 0)) &&
+               g_last_error == BDD_OP,
+           "guarded: undecided constants are an error");
+    reset_errors();
+    EXPECT(EVDDISFALSE(evdd_apply_unary_guarded(one, unary_never, 0)) &&
+               g_last_error == BDD_OP,
+           "unary guarded: an undecided constant is an error");
+    ops_teardown();
+}
+
+static void test_ops_cube_norm(void) {
+    printf("\n== evdd_cube / evdd_norm2 ==\n");
+    evdd_value_type td = ops_setup(50);
+    double d[OPS_SIZE];
+    unsigned levels[OPS_N] = {0, 1, 2, 3, 4, 5};
+    int ok = 1;
+
+    for (int v = 0; v < OPS_SIZE; v++) {
+        int bits[OPS_N];
+        for (int l = 0; l < OPS_N; l++) bits[l] = v >> (OPS_N - 1 - l) & 1;
+        for (int x = 0; x < OPS_SIZE; x++) d[x] = x == v ? 3.0 : 0.0;
+        ok &= same_dense(evdd_cube(OPS_N, levels, bits, intern_dbl(td, 3.0)), d);
+    }
+    EXPECT(ok, "cube: every basis state");
+    unsigned some[2] = {1, 4};
+    int some_bits[2] = {1, 0};
+    EVDD c = evdd_cube(2, some, some_bits, one_dbl(td));
+    for (int x = 0; x < OPS_SIZE; x++) d[x] = (x >> 4 & 1) && !(x >> 1 & 1);
+    EXPECT(same_dense(c, d), "cube: unlisted levels are free");
+    EXPECT(nearly(get_dbl(evdd_norm2(c, OPS_N)), 16.0),
+           "norm2: counts skipped levels");
+    c = evdd_cube(0, NULL, NULL, one_dbl(td));
+    EXPECT(EVDDISCONST(c.node) && c.w == one_dbl(td), "cube: no levels give a constant");
+    unsigned bad[2] = {4, 1};
+    reset_errors();
+    evdd_cube(2, bad, some_bits, one_dbl(td));
+    EXPECT(g_last_error == BDD_VARSET, "cube: unsorted levels rejected");
+
+    ok = 1;
+    reset_errors();
+    for (int round = 0; round < 60; round++) {
+        double sum = 0;
+        random_dense(d);
+        for (int x = 0; x < OPS_SIZE; x++) sum += d[x] * d[x];
+        ok &= nearly(get_dbl(evdd_norm2(from_dense(td, d, 0, 0), OPS_N)), sum);
+    }
+    EXPECT(ok, "norm2: matches the dense sum of squares");
+    EXPECT(nearly(get_dbl(evdd_norm2(evdd_const(intern_dbl(td, 3.0)), 4)), 144),
+           "norm2: constant over four levels");
+    EXPECT(evdd_norm2(evdd_false(), OPS_N) == EVDD_VALUE_ZERO,
+           "norm2: FALSE has norm zero");
+    EXPECT(g_error_count == 0, "norm2: no errors reported");
+    c = evdd_cube(2, some, some_bits, one_dbl(td));
+    evdd_norm2(c, 4);
+    EXPECT(g_last_error == BDD_VAR, "norm2: diagram deeper than nlevels");
+    ops_teardown();
+}
+
+/* As test_evdd_apply_error_not_cached, for every other cached operation. */
+static void test_ops_error_not_cached(void) {
+    printf("\n== operations: failed results are not cached ==\n");
+    static const struct {
+        const char *name;
+        EVDD (*run)(EVDD, EVDD);
+    } ops[] = {
+        {"mul", evdd_mul},
+        {"add", evdd_add},
+        {"operation", [](EVDD a, EVDD) { return evdd_operation(a, 0, NULL, 0, mat_op, 0); }},
+        {"guarded", [](EVDD a, EVDD b) { return evdd_apply_guarded(a, b, guard_mul, 0); }},
+        {"unary guarded", [](EVDD a, EVDD) { return evdd_apply_unary_guarded(a, guard_project, 1); }},
+    };
+    for (const auto &op : ops) {
+        evdd_value_type td = ops_setup(7);
+        g_mat_type = td;
+        evddmaxnodesize = evddnodesize; /* there is no setter */
+        EVDD one = unit_const_dbl(td);
+        EVDD a = evdd_addref(evdd_makenode(0, one, evdd_const(intern_dbl(td, 2.0))));
+        EVDD b = evdd_addref(evdd_makenode(1, one, evdd_const(intern_dbl(td, 4.0))));
+        EVDD fill[16];
+        int n = 0;
+        while (evddfreenum > 0 && n < 16) {
+            fill[n] = evdd_addref(evdd_makenode(2 + n, one, evdd_const(intern_dbl(td, 8.0))));
+            n++;
+        }
+        op.run(a, b);
+        int failed = evddfreenum == 0 && g_last_error == BDD_NODENUM && evddrefstacktop == 0;
+        for (int i = 0; i < n; i++)
+            evdd_delref(fill[i]);
+        reset_errors();
+        EVDD r = evdd_addref(op.run(a, b));
+        evdd_gbc(); /* empties the caches */
+        EVDD fresh = op.run(a, b);
+        char msg[96];
+        snprintf(msg, sizeof msg, "%s: the retry after BDD_NODENUM is right", op.name);
+        EXPECT(failed && g_error_count == 0 && !EVDDISFALSE(r) && r.node == fresh.node &&
+                   r.w == fresh.w, msg);
+        ops_teardown();
+    }
+
+    /* norm2 builds no nodes; it fails in the algebra. */
+    evdd_init(16);
+    evdd_value_type td = register_dbl_type();
+    evdd_register_add_function(td, NULL);
+    evdd_set_normalization(td, EVDD_NORMALIZE_MAX_MAGNITUDE);
+    EVDD f = evdd_makenode(0, unit_const_dbl(td), evdd_const(intern_dbl(td, 2.0)));
+    reset_errors();
+    evdd_norm2(f, 1);
+    int first = g_error_count;
+    evdd_norm2(f, 1);
+    EXPECT(first > 0 && g_error_count == 2 * first && g_last_error == BDD_OP,
+           "norm2: a missing add is reported again on a retry");
+    ops_teardown();
+}
+
+/* Every operation against the dense result. */
+static int ops_match_dense(evdd_value_type td) {
+    double da[OPS_SIZE], db[OPS_SIZE], d[OPS_SIZE];
+    random_dense(da);
+    random_dense(db);
+    EVDD a = evdd_addref(from_dense(td, da, 0, 0));
+    EVDD b = evdd_addref(from_dense(td, db, 0, 0));
+    int ok = 1;
+
+    for (int x = 0; x < OPS_SIZE; x++) d[x] = da[x] * db[x];
+    ok &= same_dense(evdd_mul(a, b), d);
+    ok &= same_dense(evdd_apply(a, b, evdd_value_mul), d);
+    ok &= same_dense(evdd_apply_guarded(a, b, guard_mul, 0), d);
+    for (int x = 0; x < OPS_SIZE; x++) d[x] = da[x] + db[x];
+    ok &= same_dense(evdd_add(a, b), d);
+    ok &= same_dense(evdd_apply(a, b, evdd_value_add), d);
+    for (int x = 0; x < OPS_SIZE; x++) d[x] = x & 1 ? da[x] : 0;
+    ok &= same_dense(evdd_apply_unary_guarded(a, guard_project, OPS_N - 1), d);
+    const unsigned controls[] = {4, 1, 3};
+    memcpy(d, da, sizeof d);
+    mat_dense(d, 2, 1u << 4 | 1u << 1 | 1u << 3, g_mat[1]);
+    ok &= same_dense(evdd_operation(a, 2, controls, 3, mat_op, 1), d);
+    double sum = 0;
+    for (int x = 0; x < OPS_SIZE; x++) sum += da[x] * da[x];
+    ok &= nearly(sum ? get_dbl(evdd_norm2(a, OPS_N)) : 0, sum);
+    evdd_delref(a);
+    evdd_delref(b);
+    return ok;
+}
+
+/* The reference stack may have to grow at any push. */
+static void test_ops_refstack_growth(void) {
+    printf("\n== operations: the reference stack grows during a walk ==\n");
+    int ok = 1;
+    for (int room = 0; room < 40; room++) {
+        evdd_value_type td = ops_setup(50);
+        g_mat_type = td;
+        double d[OPS_SIZE];
+        random_dense(d);
+        EVDD a = evdd_addref(from_dense(td, d, 0, 0));
+        random_dense(d);
+        EVDD b = evdd_addref(from_dense(td, d, 0, 0));
+        const unsigned controls[] = {1, 4};
+        EVDD want[6], got[6];
+        for (int pass = 0; pass < 2; pass++) {
+            EVDD *r = pass ? got : want;
+            for (int k = 0; k < 6; k++) {
+                int held = 0;
+                evdd_operator_reset();
+                while (pass && evddrefstacktop < evddrefstacksize - room) {
+                    EVDD_PUSHREF(EVDD_TRUE_NODE);
+                    held++;
+                }
+                int top = evddrefstacktop;
+                r[k] = k == 0   ? evdd_mul(a, b)
+                       : k == 1 ? evdd_add(a, b)
+                       : k == 2 ? evdd_apply(a, b, evdd_value_add)
+                       : k == 3 ? evdd_apply_guarded(a, b, guard_mul, 0)
+                       : k == 4 ? evdd_apply_unary_guarded(a, guard_project, 5)
+                                : evdd_operation(a, 2, controls, 2, mat_op, 1);
+                evdd_addref(r[k]);
+                ok &= evddrefstacktop == top;
+                EVDD_POPREF(held);
+            }
+        }
+        for (int k = 0; k < 6; k++)
+            ok &= got[k].node == want[k].node && got[k].w == want[k].w;
+        ok &= g_error_count == 0;
+        ops_teardown();
+    }
+    EXPECT(ok, "operations: same results wherever the stack grows");
+}
+
+/* With two or three slots, unrelated keys keep meeting in one entry. */
+static void test_ops_tiny_cache(void) {
+    printf("\n== operations: tiny caches ==\n");
+    evdd_value_type td = ops_setup(200);
+    g_mat_type = td;
+    EXPECT(evdd_operator_resize(2) == 0, "tiny caches: resize");
+    int ok = 1;
+    for (int round = 0; round < 40; round++)
+        ok &= ops_match_dense(td);
+    EXPECT(ok && g_error_count == 0, "tiny caches: every operation matches dense");
+
+    /* The same key but for the callback, in a single slot's reach. */
+    EVDD c = evdd_const(intern_dbl(td, 3.0)), e = evdd_const(intern_dbl(td, 5.0));
+    ok = 1;
+    for (int k = 0; k < 8; k++) {
+        ok &= nearly(get_dbl(evdd_apply(c, e, evdd_value_add).w), 8.0);
+        ok &= nearly(get_dbl(evdd_apply(c, e, evdd_value_mul).w), 15.0);
+        ok &= nearly(get_dbl(evdd_apply(c, e, evdd_value_sub).w), -2.0);
+        ok &= nearly(get_dbl(evdd_apply(c, e, evdd_value_div).w), 0.6);
+        ok &= nearly(get_dbl(evdd_apply(c, e, counted_add).w), 8.0);
+    }
+    EXPECT(ok, "tiny caches: the callback is part of the key");
+
+    /* The unary guarded apply answers a repeat from the cache. */
+    EVDD f = evdd_cube(3, (const unsigned[]){0, 1, 2}, (const int[]){1, 1, 1}, one_dbl(td));
+    EXPECT(evdd_operator_resize(1000) == 0, "larger caches: resize");
+    EVDD r1 = evdd_apply_unary_guarded(f, guard_project, 2);
+    int before = evddproduced;
+    EVDD r2 = evdd_apply_unary_guarded(f, guard_project, 2);
+    EXPECT(r1.node == r2.node && r1.w == r2.w && evddproduced == before,
+           "unary guarded: a repeat gives the same result");
+    ops_teardown();
+}
+
+/* Random operands under every built-in strategy: skipped levels, zeros and
+ * cancellation meet each way of placing weights. */
+static void test_ops_all_strategies(void) {
+    printf("\n== operations: every normalization strategy ==\n");
+    static const struct {
+        evddNormalizeStrategy s;
+        const char *name;
+    } strategies[] = {{EVDD_NORMALIZE_FIRST_NONZERO, "first nonzero"},
+                      {EVDD_NORMALIZE_LOW, "low"},
+                      {EVDD_NORMALIZE_MAX_MAGNITUDE, "max magnitude"},
+                      {EVDD_NORMALIZE_L2, "L2"}};
+    for (const auto &st : strategies) {
+        evdd_init(50);
+        evdd_value_type td = register_dbl_type();
+        evdd_set_normalization(td, st.s);
+        reset_errors();
+        g_mat_type = td;
+        int ok = 1;
+        for (int round = 0; round < 100; round++) {
+            ok &= ops_match_dense(td);
+            if (round % 10 == 9)
+                evdd_value_gbc();
+        }
+        char msg[96];
+        snprintf(msg, sizeof msg, "strategy %s: every operation matches dense", st.name);
+        EXPECT(ok && g_error_count == 0 && evddrefstacktop == 0, msg);
+        ops_teardown();
+    }
+}
+
+static void *dbl_add10(void *a, void *b) { return box_dbl(10 * (dbl_val(a) + dbl_val(b))); }
+static void *dbl_abs_sq10(void *a) { return box_dbl(10 * dbl_val(a) * dbl_val(a)); }
+
+/** Constant result: the sum of the cofactors. */
+static EVDD sum_op(unsigned, EVDD low, EVDD high, size_t) { return evdd_add(low, high); }
+
+/* Until the strategy freezes, algebra callbacks may change; results computed
+ * with the old ones must go. */
+static void test_ops_algebra_change(void) {
+    printf("\n== operations: algebra callbacks replaced before the freeze ==\n");
+    evdd_init(50);
+    evdd_value_type td = register_dbl_type();
+    EVDD c = evdd_const(intern_dbl(td, 3.0));
+    /* A raw node does not freeze the strategy. */
+    EVDD n = evdd_addref(evdd_makenode_raw(0, c, evdd_const(intern_dbl(td, 1.0))));
+    reset_errors();
+    int before = nearly(get_dbl(evdd_operation(c, 0, NULL, 0, sum_op, 0).w), 6.0) &&
+                 nearly(get_dbl(evdd_norm2(n, 1)), 10.0);
+    evdd_register_add_function(td, dbl_add10);
+    int add = nearly(get_dbl(evdd_operation(c, 0, NULL, 0, sum_op, 0).w), 60.0) &&
+              nearly(get_dbl(evdd_norm2(n, 1)), 100.0);
+    evdd_register_abs_sq_function(td, dbl_abs_sq10);
+    int abs_sq = nearly(get_dbl(evdd_value_abs_sq(c.w)), 90.0) &&
+                 nearly(get_dbl(evdd_norm2(n, 1)), 10000.0);
+    EXPECT(before && g_error_count == 0, "algebra change: results with the first callbacks");
+    EXPECT(add, "algebra change: a new add is used at once");
+    EXPECT(abs_sq, "algebra change: a new abs_sq is used at once");
+    ops_teardown();
+}
+
 /* Out of memory at each allocation evdd_operation makes. */
 static void test_ops_out_of_memory(void) {
     printf("\n== operations: out of memory ==\n");
@@ -3460,6 +3811,95 @@ static void test_ops_out_of_memory(void) {
     EXPECT(ok, "operation: BDD_MEMORY, and a retry works");
     evdd_delref(f);
     ops_teardown();
+}
+
+/** Run every operation on operands @p a, @p b; 1 if each reports @p err. */
+static int ops_all_report(EVDD a, EVDD b, int err) {
+    const unsigned level = 0;
+    const int bit = 1;
+    int ok = 1;
+#define REPORTS(call)                                                          \
+    do {                                                                       \
+        reset_errors();                                                        \
+        ok &= (call) && g_error_count == 1 && g_last_error == err;             \
+    } while (0)
+    REPORTS(is_false(evdd_apply(a, b, evdd_value_mul)));
+    REPORTS(is_false(evdd_mul(a, b)));
+    REPORTS(is_false(evdd_add(a, b)));
+    REPORTS(is_false(evdd_apply_guarded(a, b, guard_mul, 0)));
+    EVDD f = a.node == EVDD_TRUE_NODE ? b : a;
+    REPORTS(is_false(evdd_scalar_mul(f, f.w)));
+    REPORTS(is_false(evdd_operation(f, 0, NULL, 0, mat_op, 0)));
+    REPORTS(is_false(evdd_apply_unary_guarded(f, guard_project, 0)));
+    REPORTS(evdd_norm2(f, 1) == EVDD_VALUE_ZERO);
+    if (err == BDD_RUNNING)
+        REPORTS(is_false(evdd_cube(1, &level, &bit, f.w)));
+#undef REPORTS
+    return ok;
+}
+
+static void test_ops_bad_arguments(void) {
+    printf("\n== operations: invalid arguments ==\n");
+    evdd_value_type td = ops_setup(16);
+    g_mat_type = td;
+    EVDD one = unit_const_dbl(td);
+    EVDD f = evdd_addref(evdd_makenode(0, one, evdd_const(intern_dbl(td, 2.0))));
+    EVDD freed = evdd_makenode(1, one, evdd_const(intern_dbl(td, 3.0)));
+    evdd_gbc();
+    const EVDD bad[] = {{-1, one.w}, {evddnodesize, one.w}, freed};
+    const char *names[] = {"negative", "past the table", "freed"};
+    for (int k = 0; k < 3; k++) {
+        char msg[96];
+        snprintf(msg, sizeof msg, "operations: a node that is %s is BDD_ILLBDD", names[k]);
+        EXPECT(ops_all_report(bad[k], one, BDD_ILLBDD) && ops_all_report(one, bad[k], BDD_ILLBDD),
+               msg);
+    }
+
+    evdd_operator_done();
+    EXPECT(ops_all_report(f, one, BDD_RUNNING), "operations: BDD_RUNNING without the caches");
+    evdd_operator_init(16);
+
+    reset_errors();
+    evdd_apply_guarded(f, f, NULL, 0);
+    evdd_apply_unary_guarded(f, NULL, 0);
+    EXPECT(g_error_count == 2 && g_last_error == BDD_OP, "guarded: NULL callback rejected");
+
+    const unsigned huge[] = {EVDD_MAXLEVEL, EVDD_MAXLEVEL};
+    reset_errors();
+    evdd_operation(f, 0, huge, 2, mat_op, 0);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_VAR,
+           "operation: control out of range rejected");
+    reset_errors();
+    evdd_operation(f, 0, huge, -1, mat_op, 0);
+    evdd_operation(f, 0, NULL, 1, mat_op, 0);
+    EXPECT(g_error_count == 2 && g_last_error == BDD_VARSET,
+           "operation: bad control list rejected");
+
+    const unsigned level = 0;
+    const int bit = 1;
+    reset_errors();
+    evdd_cube(-1, &level, &bit, one.w);
+    evdd_cube(1, NULL, &bit, one.w);
+    evdd_cube(1, &level, NULL, one.w);
+    EXPECT(g_error_count == 3 && g_last_error == BDD_VARSET, "cube: bad lists rejected");
+    reset_errors();
+    evdd_cube(1, huge, &bit, one.w);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_VAR, "cube: level out of range rejected");
+
+    reset_errors();
+    evdd_norm2(one, -1);
+    EXPECT(g_error_count == 1 && g_last_error == BDD_VAR, "norm2: negative nlevels rejected");
+    evdd_value_type plain = evdd_new_value_type();
+    evdd_register_free_function(plain, int_free_internals);
+    evdd_value_id v = evdd_value_intern(box_dbl(2.0), plain);
+    reset_errors();
+    EXPECT(evdd_value_abs_sq(v) == EVDD_VALUE_ZERO && g_error_count == 1 &&
+               g_last_error == BDD_OP,
+           "abs_sq: a type without the callback is BDD_OP");
+
+    evdd_done();
+    EXPECT(ops_all_report(f, one, BDD_RUNNING), "operations: BDD_RUNNING after evdd_done");
+    teardown_values();
 }
 
 /* ------------------------------------------------------------------------=
@@ -3531,7 +3971,15 @@ int main(void) {
     test_operator_out_of_memory();
     test_ops_mul_add();
     test_ops_operation();
+    test_ops_guarded();
+    test_ops_cube_norm();
+    test_ops_error_not_cached();
+    test_ops_refstack_growth();
+    test_ops_tiny_cache();
+    test_ops_all_strategies();
+    test_ops_algebra_change();
     test_ops_out_of_memory();
+    test_ops_bad_arguments();
 
     printf("\n----------------------------------------\n");
     printf("passed=%d failed=%d\n", g_passed, g_failed);

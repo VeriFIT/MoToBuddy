@@ -137,6 +137,27 @@ Do not apply two raw (non-diagram-normalized) diagrams unless apply also diagram
 
 **Values.** Interned values are freed only by `evdd_value_gbc`, never by `evdd_gbc`. It collects nodes, marks every weight on a live node, and frees each value that is neither marked nor referenced. `evdd_addref` / `evdd_delref` count an edge's incoming weight along with its node, and `evdd_value_addref` / `evdd_value_delref` cover ids a program holds itself, such as gate constants. Freed slots are reused by later interns, and the lookup index is rebuilt after each sweep. Operations hold value ids in locals that no node references yet, so values are never collected during an operation: call `evdd_value_gbc` between operations. Called from a callback during an operation, it reports `BDD_OP` and frees nothing.
 
+# Operations
+
+Declared in `evdd_op.h`. All results are unreferenced.
+
+| Function | Computes | Cached on |
+|---|---|---|
+| `evdd_apply(a, b, op)` | Any pointwise `op` | Both full edges |
+| `evdd_scalar_mul(f, c)` | $c \cdot f$ | Nothing; only the root weight changes |
+| `evdd_mul(a, b)` | $a \cdot b$ | The two nodes: $(w_a A)(w_b B) = w_a w_b (A B)$ |
+| `evdd_add(a, b)` | $a + b$ | The two nodes and $w_b / w_a$: $w_a A + w_b B = w_a (A + (w_b / w_a) B)$ |
+| `evdd_operation(f, target, controls, n, op, param)` | A gate: `op` on the target's cofactors where all controls are 1 | The node, the levels still ahead, `op`, `param` |
+| `evdd_apply_guarded`, `evdd_apply_unary_guarded` | Apply whose callback can stop the recursion | Full edges, `op`, `param` |
+| `evdd_cube(n, levels, bits, w)` | Basis state or projector diagonal | - |
+| `evdd_norm2(f, nlevels)` | $\sum_x \|f(x)\|^2$ | The node and `nlevels` |
+
+**Factored weights.** `evdd_mul`, `evdd_add` and `evdd_operation` take the incoming weights out before the lookup, so subdiagrams that differ by a scalar share one result. This needs a commutative, distributive algebra, and a callback for `evdd_operation` that is linear in its two cofactors, as every 2x2 gate is. `evdd_add` uses the ratio only when $w_a \cdot (w_b / w_a)$ interns to $w_b$ again. Otherwise (truncating integer division, rounding of exactly compared doubles) it keeps both weights: the result is right, but less is shared. A type that compares with a tolerance shares more.
+
+**Controls.** They may lie on either side of the target. Those above it are followed on the way down; those below it are handled at the target node by adding $c \cdot U(f)$ and $(1 - c) \cdot f$, where $c$ is the product of the control variables.
+
+**Norm and tolerance.** `evdd_norm2` squares weights. If a type treats small values as zero, a small root weight can square to zero (for 40 qubits in uniform superposition, $2^{-40}$).
+
 # Planned MTBDD ↔ EVDD transformation
 
 Both kernels stay live in one process (existing 20-byte `bddnodes` plus `evddnodes`). Conversion is an explicit walk, not pointer punning. Same CUSTOM payload `type_id` on both sides when the algebra matches. Used as the correctness oracle: apply a gate on each, convert, compare the represented vector.

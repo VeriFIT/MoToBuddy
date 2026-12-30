@@ -19,15 +19,18 @@
 extern int bdd_error(int);
 extern unsigned int bdderrorcount; /* kernel.h */
 
-static EvddCache evdd_applycache; /* evdd_apply */
-static EvddCache evdd_opcache;    /* evdd_mul, evdd_add, evdd_operation */
+static EvddCache evdd_applycache; /* evdd_apply and the guarded applies */
+static EvddCache evdd_opcache;    /* evdd_mul, evdd_add, evdd_operation, norm */
 
 /* EvddCacheData.kind */
 enum {
     EVDD_OP_APPLY,
+    EVDD_OP_GUARDED,
+    EVDD_OP_UNARY_GUARDED,
     EVDD_OP_MUL,
     EVDD_OP_ADD,
-    EVDD_OP_OPERATION
+    EVDD_OP_OPERATION,
+    EVDD_OP_NORM2
 };
 
 static int evdd_op_running = 0;
@@ -741,5 +744,221 @@ EVDD evdd_operation(EVDD f, unsigned int target, const unsigned int *controls,
 out:
     free(sorted);
     free(list);
+    return res;
+}
+
+/* -------------------------------------------------------------------------
+ * Guarded apply
+ * ---------------------------------------------------------------------- */
+
+static EVDD evdd_guard_undecided(const char *name)
+{
+    printf("Error: %s: the operation left constants undecided\n", name);
+    bdd_error(BDD_OP);
+    return evdd_false();
+}
+
+static EVDD evdd_apply_guarded_rec(EVDD a, EVDD b, evdd_guard_op op,
+                                   size_t param)
+{
+    EvddCacheData *entry;
+    EVDD res, r0, r1, a0, a1, b0, b1;
+    unsigned int level;
+    int hit;
+
+    if (op(a, b, param, &res))
+        return evdd_edge(res.node, res.w);
+    if (EVDDISCONST(a.node) && EVDDISCONST(b.node))
+        return evdd_guard_undecided("evdd_apply_guarded");
+
+    entry = evdd_cache_find(&evdd_applycache, EVDD_OP_GUARDED, a, b, (size_t)op,
+                            param, &hit);
+    if (hit)
+        return evdd_cache_result(entry);
+
+    level = evdd_top_level(a, b);
+    evdd_edge_split(a, level, &a0, &a1);
+    evdd_edge_split(b, level, &b0, &b1);
+    r0 = evdd_apply_guarded_rec(a0, b0, op, param);
+    evdd_keep(r0);
+    r1 = evdd_apply_guarded_rec(a1, b1, op, param);
+    evdd_keep(r1);
+    res = evdd_makenode(level, r0, r1);
+    EVDD_POPREF(2);
+
+    evdd_cache_put(&evdd_applycache, entry, EVDD_OP_GUARDED, a, b, (size_t)op,
+                   param, res);
+    return res;
+}
+
+EVDD evdd_apply_guarded(EVDD a, EVDD b, evdd_guard_op op, size_t param)
+{
+    EvddWalk walk;
+    EVDD res;
+
+    if (!evdd_op_check("evdd_apply_guarded", op != NULL, a, b))
+        return evdd_false();
+
+    walk = evdd_walk_begin(a, b);
+    res = evdd_apply_guarded_rec(evdd_edge(a.node, a.w), evdd_edge(b.node, b.w),
+                                 op, param);
+    evdd_walk_end(walk);
+    return res;
+}
+
+static EVDD evdd_apply_unary_guarded_rec(EVDD f, evdd_unary_guard_op op,
+                                         size_t param)
+{
+    EvddCacheData *entry;
+    EVDD res, r0, r1;
+    unsigned int level;
+    int hit;
+
+    if (op(f, param, &res))
+        return evdd_edge(res.node, res.w);
+    if (EVDDISCONST(f.node))
+        return evdd_guard_undecided("evdd_apply_unary_guarded");
+
+    entry = evdd_cache_find(&evdd_applycache, EVDD_OP_UNARY_GUARDED, f,
+                            evdd_false(), (size_t)op, param, &hit);
+    if (hit)
+        return evdd_cache_result(entry);
+
+    level = EVDDLEVEL(f.node);
+    r0 = evdd_apply_unary_guarded_rec(evdd_edge_low(f), op, param);
+    evdd_keep(r0);
+    r1 = evdd_apply_unary_guarded_rec(evdd_edge_high(f), op, param);
+    evdd_keep(r1);
+    res = evdd_makenode(level, r0, r1);
+    EVDD_POPREF(2);
+
+    evdd_cache_put(&evdd_applycache, entry, EVDD_OP_UNARY_GUARDED, f,
+                   evdd_false(), (size_t)op, param, res);
+    return res;
+}
+
+EVDD evdd_apply_unary_guarded(EVDD f, evdd_unary_guard_op op, size_t param)
+{
+    EvddWalk walk;
+    EVDD res;
+
+    if (!evdd_op_check("evdd_apply_unary_guarded", op != NULL, f, f))
+        return evdd_false();
+
+    walk = evdd_walk_begin(f, f);
+    res = evdd_apply_unary_guarded_rec(evdd_edge(f.node, f.w), op, param);
+    evdd_walk_end(walk);
+    return res;
+}
+
+/* -------------------------------------------------------------------------
+ * Cubes and norm
+ * ---------------------------------------------------------------------- */
+
+EVDD evdd_cube(int n, const unsigned int *levels, const int *bits,
+               evdd_value_id w)
+{
+    EVDD res = evdd_edge(EVDD_TRUE_NODE, w);
+    int i;
+
+    if (!evdd_op_check("evdd_cube", 1, res, res))
+        return evdd_false();
+    if (n < 0 || (n > 0 && (levels == NULL || bits == NULL))) {
+        bdd_error(BDD_VARSET);
+        return evdd_false();
+    }
+    for (i = 0; i < n; i++) {
+        if (levels[i] >= EVDD_MAXLEVEL) {
+            bdd_error(BDD_VAR);
+            return evdd_false();
+        }
+        if (i > 0 && levels[i] <= levels[i - 1]) {
+            bdd_error(BDD_VARSET);
+            return evdd_false();
+        }
+    }
+
+    /* evdd_makenode keeps its own children alive. */
+    for (i = n - 1; i >= 0; i--)
+        res = bits[i] ? evdd_makenode(levels[i], evdd_false(), res)
+                      : evdd_makenode(levels[i], res, evdd_false());
+    return res;
+}
+
+/** v * 2^k by repeated addition: k skipped levels double the sum. */
+static evdd_value_id evdd_value_double(evdd_value_id v, unsigned int k)
+{
+    while (k-- > 0)
+        v = evdd_value_add(v, v);
+    return v;
+}
+
+/** Sum of |F|^2 over levels @p from .. nlevels - 1, times |f.w|^2. */
+static evdd_value_id evdd_norm2_rec(EVDD f, unsigned int from,
+                                    unsigned int nlevels, evdd_value_id one)
+{
+    EvddCacheData *entry;
+    evdd_value_id sq = evdd_value_abs_sq(f.w), sum;
+    unsigned int level;
+    int hit;
+
+    if (evdd_value_is_zero(sq))
+        return EVDD_VALUE_ZERO;
+    if (EVDDISCONST(f.node))
+        return evdd_value_double(sq, nlevels - from);
+
+    level = EVDDLEVEL(f.node);
+    f.w = one;
+    entry = evdd_cache_find(&evdd_opcache, EVDD_OP_NORM2, f, evdd_false(), 0,
+                            nlevels, &hit);
+    if (hit) {
+        sum = entry->res_w;
+    } else {
+        sum = evdd_value_add(
+            evdd_norm2_rec(evdd_edge_low(f), level + 1, nlevels, one),
+            evdd_norm2_rec(evdd_edge_high(f), level + 1, nlevels, one));
+        evdd_cache_put(&evdd_opcache, entry, EVDD_OP_NORM2, f, evdd_false(), 0,
+                       nlevels, evdd_const(sum));
+    }
+    return evdd_value_double(evdd_value_mul(sq, sum), level - from);
+}
+
+/** Deepest level in the diagram, -1 for a constant. Marks what it visits. */
+static int evdd_max_level(int node)
+{
+    int level, l, h;
+
+    if (EVDDISCONST(node) || EVDDMARKED(node))
+        return -1;
+    EVDDSETMARK(node);
+    level = (int)EVDDLEVEL(node);
+    l = evdd_max_level(EVDDLOW(node));
+    h = evdd_max_level(EVDDHIGH(node));
+    if (l > level)
+        level = l;
+    return h > level ? h : level;
+}
+
+evdd_value_id evdd_norm2(EVDD f, int nlevels)
+{
+    evdd_value_id res;
+    EvddWalk walk;
+    int deepest;
+
+    if (!evdd_op_check("evdd_norm2", 1, f, f))
+        return EVDD_VALUE_ZERO;
+    if (evdd_value_is_zero(f.w))
+        return EVDD_VALUE_ZERO;
+
+    deepest = evdd_max_level(f.node);
+    evdd_unmark(f.node);
+    if (nlevels < 0 || deepest >= nlevels) {
+        bdd_error(BDD_VAR);
+        return EVDD_VALUE_ZERO;
+    }
+
+    walk = evdd_walk_begin(f, f);
+    res = evdd_norm2_rec(f, 0, (unsigned int)nlevels, evdd_value_unit(f.w));
+    evdd_walk_end(walk);
     return res;
 }
