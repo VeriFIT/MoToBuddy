@@ -440,12 +440,13 @@ unsigned mtbdd_terminal_hash_gbc(void *value, mtbdd_terminal_type type){
 
 /* APPLY */
 
-/* Report BDD_NOTTERMINAL for node id when its terminal value is asked
- * for; returns NULL for the caller to pass on. */
-static void *mtbdd_value_of_nonterminal(int id)
+/* Report BDD_NOTTERMINAL for node (id id) when its terminal value is
+ * asked for; returns NULL for the caller to pass on. The fields are read
+ * through node, so a pointer outside the table is not re-indexed. */
+static void *mtbdd_value_of_nonterminal(const BddNode *node, int id)
 {
    printf("Error: trying to get terminal value of non-terminal node %d with level %d, high %d, low %d\n",
-          id, bddnodes[id].level, bddnodes[id].high, bddnodes[id].low);
+          id, node->level, node->high, node->low);
    bdd_error(BDD_NOTTERMINAL);
    return NULL;
 }
@@ -461,7 +462,7 @@ static void *mtbdd_value_of_nonterminal(int id)
 void *mtbdd_getTerminalValue(BDD terminal){
    if(ISCONST(terminal)) {return NULL;}
    if(!ISTERMINAL(terminal))
-      return mtbdd_value_of_nonterminal(terminal);
+      return mtbdd_value_of_nonterminal(&bddnodes[terminal], terminal);
     switch(domaintype){
         case INTVAL:
         case FLOATVAL:
@@ -490,7 +491,7 @@ void *mtbdd_getTerminalValue(BDD terminal){
 void *mtbdd_getvaluep(BddNode* node){
 
    if(LEVELp(node) != MAXLEVEL)
-      return mtbdd_value_of_nonterminal((int)(node - bddnodes));
+      return mtbdd_value_of_nonterminal(node, (int)(node - bddnodes));
     switch(domaintype){
         case INTVAL:
         case FLOATVAL:
