@@ -445,7 +445,8 @@ unsigned mtbdd_terminal_hash_gbc(void *value, mtbdd_terminal_type type){
  * 
  * @param terminal ID of the terminal node
  * 
- * @return Pointer to the value
+ * @return Pointer to the value; NULL for the constants 0 and 1, and after
+ *         reporting BDD_OP for a node that is not a terminal
  */
 void *mtbdd_getTerminalValue(BDD terminal){
    if(ISCONST(terminal)) {return NULL;}
@@ -478,13 +479,14 @@ void *mtbdd_getTerminalValue(BDD terminal){
  * 
  * @param node Pointer to the terminal node
  * 
- * @return Pointer to the value 
+ * @return Pointer to the value; NULL after reporting BDD_OP for a node that
+ *         is not a terminal
  */
 void *mtbdd_getvaluep(BddNode* node){
 
    if(LEVELp(node) != MAXLEVEL){
-      printf("Error: trying to get terminal value of non-terminal node BddNode %d with level %d, high %d, low %d\n", 
-         node->hash, node->level, node->high, node->low);   
+      printf("Error: trying to get terminal value of non-terminal node %d with level %d, high %d, low %d\n", 
+         (int)(node - bddnodes), node->level, node->high, node->low);
       bdd_error(BDD_OP); // TODO add better error
       return NULL;
    }

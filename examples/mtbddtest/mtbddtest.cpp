@@ -2506,12 +2506,13 @@ static void test_terminal_edge_cases() {
     std::vector<BDD> fill;
     while (mtbddTerminalUsed <= HIGH(node))
         fill.push_back(bdd_addref(make_int_leaf(f, 1000 + (int)fill.size())));
+    bool slot_filled = mtbddterminalVals.customPointers[HIGH(node)] != nullptr;
     g_mtbdd_error = 0;
     void *cv = mtbdd_getTerminalValue(node);
     bool cv_err = g_mtbdd_error == BDD_OP;
     g_mtbdd_error = 0;
     void *cp = mtbdd_getvaluep(&bddnodes[node]);
-    EXPECT(cv_err && g_mtbdd_error == BDD_OP && cv == nullptr && cp == nullptr,
+    EXPECT(slot_filled && cv_err && g_mtbdd_error == BDD_OP && cv == nullptr && cp == nullptr,
            "getTerminalValue and getvaluep on an internal CUSTOM node report BDD_OP and return NULL");
     for (BDD b : fill)
         bdd_delref(b);

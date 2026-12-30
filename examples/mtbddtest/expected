@@ -277,14 +277,14 @@ PASS: an apply operation returning NULL gives the constant 0
 PASS: delete_terminal ignores NULL and internal nodes
 PASS: set_decision rewires LOW/HIGH in place and returns the node
 Error: trying to get terminal value of non-terminal node 9 with level 0, high 8, low 6
-Error: trying to get terminal value of non-terminal node BddNode 0 with level 0, high 8, low 6
+Error: trying to get terminal value of non-terminal node 9 with level 0, high 8, low 6
 PASS: getTerminalValue and getvaluep on an internal CUSTOM node report BDD_OP and return NULL
 PASS: delete_terminal ignores a slot with an unknown type or index
 PASS: delete_terminal twice frees the value once
 Error: trying to get terminal value of non-terminal node 8 with level 0, high 7, low 6
 PASS: getTerminalValue on an internal node reports BDD_OP
 PASS: getTerminalValue on an internal node returns NULL after the error
-Error: trying to get terminal value of non-terminal node BddNode 0 with level 0, high 7, low 6
+Error: trying to get terminal value of non-terminal node 8 with level 0, high 7, low 6
 PASS: getvaluep on an internal node reports BDD_OP
 PASS: getvaluep on an internal node returns NULL after the error
 PASS: insertvalue in the INTVAL domain returns -1
