@@ -2173,6 +2173,7 @@ int bdd_addvarblock(BDD b, int fixed)
       if (v[n] > last)
 	 last = v[n];
    }
+   free(v);
 
    if (!block_is_adjacent(first, last))
       return bdd_error(BDD_VARBLK);
