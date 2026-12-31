@@ -23,6 +23,11 @@
 
 #if defined(__GLIBC__)
 #include <malloc.h>
+/* Nested: where __GLIBC_PREREQ is not defined, "&& __GLIBC_PREREQ(2, 33)"
+ * on one #if line is a preprocessor error even after a false operand. */
+#if __GLIBC_PREREQ(2, 33)
+#define APITEST_HAVE_MALLINFO2 1
+#endif
 #endif
 
 #include "bdd.h"
@@ -2147,7 +2152,7 @@ static void test_fdd_bad_size() {
  * tell; elsewhere, and under AddressSanitizer (which reports leaks itself),
  * the answer is always no. */
 static bool leaks(const std::function<void()> &fn) {
-#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 33)
+#if defined(APITEST_HAVE_MALLINFO2)
     for (int i = 0; i < 10; ++i) /* first calls may fill caches */
         fn();
     size_t before = mallinfo2().uordblks;
