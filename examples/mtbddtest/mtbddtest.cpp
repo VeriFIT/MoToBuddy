@@ -2570,6 +2570,21 @@ static void test_terminal_edge_cases() {
     EXPECT(g_mtbdd_error == BDD_NOTTERMINAL, "getvaluep on an internal node reports BDD_NOTTERMINAL");
     EXPECT(pn == nullptr, "getvaluep on an internal node returns NULL after the error");
 
+    /* Ids outside the node table (#65): BDD_ILLBDD, no read. A negative id
+     * used to pass as a constant without an error. */
+    const int bad_ids[] = {-1, -100000, bddnodesize, bddnodesize + 100000};
+    int bad_ok = 0;
+    for (int id : bad_ids) {
+        g_mtbdd_error = 0;
+        bool v_ok = mtbdd_getTerminalValue(id) == nullptr && g_mtbdd_error == BDD_ILLBDD;
+        g_mtbdd_error = 0;
+        bool t_ok = mtbdd_get_terminal_type(id) == (mtbdd_terminal_type)-1 &&
+                    g_mtbdd_error == BDD_ILLBDD;
+        bad_ok += v_ok && t_ok;
+    }
+    EXPECT(bad_ok == 4,
+           "getTerminalValue and get_terminal_type report BDD_ILLBDD for ids outside the table");
+
     /* INTVAL keeps values in the node, so there is no value table. */
     EXPECT(mtbdd_insertvalue(&v5) == -1, "insertvalue in the INTVAL domain returns -1");
     EXPECT(mtbdd_findterminal(&v5, NODEHASH(MAXLEVEL, 42, 5), 0) == -1,

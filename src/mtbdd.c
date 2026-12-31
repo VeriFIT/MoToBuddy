@@ -456,10 +456,15 @@ static void *mtbdd_value_of_nonterminal(const BddNode *node, int id)
  * 
  * @param terminal ID of the terminal node
  * 
- * @return Pointer to the value; NULL for the constants 0 and 1, and after
+ * @return Pointer to the value; NULL for the constants 0 and 1, after
+ *         reporting BDD_ILLBDD for an id outside the node table, and after
  *         reporting BDD_NOTTERMINAL for a node that is not a terminal
  */
 void *mtbdd_getTerminalValue(BDD terminal){
+   if (terminal < 0 || terminal >= bddnodesize) {
+      bdd_error(BDD_ILLBDD);
+      return NULL;
+   }
    if(ISCONST(terminal)) {return NULL;}
    if(!ISTERMINAL(terminal))
       return mtbdd_value_of_nonterminal(&bddnodes[terminal], terminal);
@@ -508,7 +513,13 @@ void *mtbdd_getvaluep(BddNode* node){
     }
 }
 
+/* Type of a terminal; (mtbdd_terminal_type)-1 after reporting BDD_ILLBDD
+ * for an id outside the node table. */
 mtbdd_terminal_type mtbdd_get_terminal_type(BDD terminal) {
+   if (terminal < 0 || terminal >= bddnodesize) {
+      bdd_error(BDD_ILLBDD);
+      return (mtbdd_terminal_type)-1;
+   }
    return bddnodes[terminal].type;
 }
 

@@ -287,6 +287,7 @@ PASS: getTerminalValue on an internal node returns NULL after the error
 Error: trying to get terminal value of non-terminal node 8 with level 0, high 7, low 6
 PASS: getvaluep on an internal node reports BDD_NOTTERMINAL
 PASS: getvaluep on an internal node returns NULL after the error
+PASS: getTerminalValue and get_terminal_type report BDD_ILLBDD for ids outside the table
 PASS: insertvalue in the INTVAL domain returns -1
 PASS: findterminal in the INTVAL domain skips terminals without a table slot
 PASS: CHARVAL: maketerminal and insertvalue return -1
@@ -345,5 +346,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=235 failed=0 xfailed=3
+passed=236 failed=0 xfailed=3
 All tests passed.
