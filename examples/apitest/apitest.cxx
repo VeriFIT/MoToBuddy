@@ -2020,6 +2020,8 @@ static void test_load_headers() {
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root x\n", r) == BDD_FORMAT, "a bad %Root is BDD_FORMAT");
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1\n", r) == BDD_FORMAT,
            "a short %Ordering is BDD_FORMAT");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 x 2\n7[0] 0 1\n", r) == BDD_FORMAT,
+           "a bad %Ordering entry is BDD_FORMAT");
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[-1] 0 1\n", r) == BDD_FORMAT,
            "a negative variable in a node line is BDD_FORMAT");
     EXPECT(r == bddfalse, "a load that fails in the node section leaves the root false");

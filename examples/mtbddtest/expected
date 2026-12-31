@@ -293,6 +293,10 @@ PASS: CUSTOM leaves are found among internal nodes in shared buckets
 PASS: CUSTOM value table grows past its initial size
 PASS: CUSTOM: GC after growth keeps live leaves and reuses freed slots
 
+== failed setvarnum keeps terminals ==
+PASS: setvarnum beyond the node limit fails
+PASS: the terminal keeps its value and stays interned
+
 == guarded ops that never flag a valid result ==
 PASS: apply_guarded uses op at a leaf pair even if flagged invalid
 PASS: apply_guarded_param uses op at a leaf pair even if flagged invalid
@@ -330,5 +334,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=220 failed=0 xfailed=7
+passed=222 failed=0 xfailed=7
 All tests passed.

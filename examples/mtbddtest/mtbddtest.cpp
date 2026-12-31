@@ -2650,6 +2650,26 @@ static void test_terminal_gc_and_growth() {
     teardown();
 }
 
+/* A bdd_setvarnum that fails drops the nodes of the variables it could not add,
+ * but no terminals (#50). */
+static void test_setvarnum_failure_keeps_terminals() {
+    printf("\n== failed setvarnum keeps terminals ==\n");
+    mtbdd_init(500, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_mtbdd_error);
+    bdd_setvarnum(4);
+    SETDOMAIN(LONGVAL);
+    long v = 7;
+    BDD t = bdd_addref(mtbdd_maketerminal(&v, 0));
+    bdd_setmaxnodenum(bdd_getallocnum() + 1);
+    EXPECT(bdd_setvarnum(2000) == BDD_NODENUM && bdd_varnum() == 4, "setvarnum beyond the node limit fails");
+    bdd_clear_error();
+    bdd_setmaxnodenum(0);
+    EXPECT(ISTERMINAL(t) && *(long *)mtbdd_getTerminalValue(t) == 7 && mtbdd_maketerminal(&v, 0) == t,
+           "the terminal keeps its value and stays interned");
+    bdd_done();
+}
+
 /* ------------------------------------------------------------------------=
  * Tests: guards that always ask for recursion, guarded collapse, NULL ops
  * ---------------------------------------------------------------------= */
@@ -2960,6 +2980,7 @@ int main() {
     test_all_domains();
     test_terminal_edge_cases();
     test_terminal_gc_and_growth();
+    test_setvarnum_failure_keeps_terminals();
     test_guarded_invalid_flags();
     test_ite_level_orders();
     test_cache_registry();

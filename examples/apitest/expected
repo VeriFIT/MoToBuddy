@@ -560,6 +560,7 @@ PASS: %Name without a value is BDD_FORMAT
 PASS: %Nodes without a value is BDD_FORMAT
 PASS: a bad %Root is BDD_FORMAT
 PASS: a short %Ordering is BDD_FORMAT
+PASS: a bad %Ordering entry is BDD_FORMAT
 PASS: a negative variable in a node line is BDD_FORMAT
 PASS: a load that fails in the node section leaves the root false
 PASS: 900 forward references are resolved
@@ -596,4 +597,4 @@ PASS: load without %Name does not leak
 PASS: load with a bad node line does not leak
 PASS: load with a negative variable does not leak
 
-Summary: 533 passed, 0 failed
+Summary: 534 passed, 0 failed
