@@ -2046,6 +2046,70 @@ static void test_load_headers() {
 }
 
 /* ------------------------------------------------------------------------=
+ * bdd_setvarnum leaves automatic reordering as it was (#50)
+ * ---------------------------------------------------------------------= */
+
+/* Runs change() and then builds OR_i (x_i & y_i) in its worst order. Returns
+ * whether that triggered an automatic reordering. */
+static bool reorders_after(const std::function<void()> &change) {
+    const int n = 12;
+    bdd_init(500, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(2 * n);
+    bdd_varblockall();
+    bdd_autoreorder(BDD_REORDER_SIFT);
+    bdd_reorder_hook(reorder_hook);
+    g_last_error = 0;
+    change();
+    g_reorder_hook_calls = 0;
+    {
+        bdd f = bddfalse;
+        for (int i = 0; i < n; ++i)
+            f |= bdd_ithvar(i) & bdd_ithvar(n + i);
+    }
+    bdd_done();
+    return g_reorder_hook_calls > 0;
+}
+
+static void test_setvarnum_reorder() {
+    printf("\n== setvarnum and automatic reordering ==\n");
+    EXPECT(reorders_after([] {}), "the function triggers automatic reordering");
+    EXPECT(reorders_after([] { bdd_setvarnum(24); }), "also after setvarnum to the current count");
+    EXPECT(reorders_after([] { bdd_extvarnum(0); }), "also after extvarnum(0)");
+    EXPECT(reorders_after([] { bdd_setvarnum(30); }) && g_last_error == 0, "also after adding variables");
+    EXPECT(reorders_after([] { bdd_setvarnum(0); }) && g_last_error == BDD_RANGE, "also after BDD_RANGE");
+    EXPECT(reorders_after([] { bdd_setvarnum(3); }) && g_last_error == BDD_DECVNUM, "also after BDD_DECVNUM");
+    int res = 0;
+    EXPECT(reorders_after([&] {
+               bdd_setmaxnodenum(bdd_getallocnum() + 1);
+               res = bdd_setvarnum(2000);
+               bdd_clear_error();
+               bdd_setmaxnodenum(0);
+           }) && res == BDD_NODENUM,
+           "also after BDD_NODENUM");
+    bool intact = false;
+    reorders_after([&] {
+        bdd f = bdd_ithvar(0) ^ bdd_ithvar(23);
+        bdd_setmaxnodenum(bdd_getallocnum() + 1);
+        bdd_setvarnum(2000);
+        bdd_clear_error();
+        bdd_setmaxnodenum(0);
+        bdd_reorder(BDD_REORDER_SIFT);
+        intact = bdd_varnum() == 24 && bdd_nodecount(f) == 3 && f == (bdd_ithvar(0) ^ bdd_ithvar(23));
+        bdd_setvarnum(30);
+        bdd_reorder(BDD_REORDER_SIFT);
+        intact = intact && bdd_varnum() == 30 && f == (bdd_ithvar(23) ^ bdd_ithvar(0));
+    });
+    EXPECT(intact, "an explicit reordering after BDD_NODENUM keeps the nodes intact");
+    EXPECT(!reorders_after([] {
+               bdd_disable_reorder();
+               bdd_setvarnum(24);
+           }),
+           "a setvarnum that changes nothing keeps reordering disabled");
+}
+
+/* ------------------------------------------------------------------------=
  * Main
  * ---------------------------------------------------------------------= */
 
@@ -2073,6 +2137,7 @@ int main() {
     test_pairs_extras();
     test_bvec_extras();
     test_load_headers();
+    test_setvarnum_reorder();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
