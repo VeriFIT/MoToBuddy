@@ -352,7 +352,7 @@ ALSO    {* bdd\_ithvar, bdd\_varnum, bdd\_extvarnum *}
 */
 int bdd_setvarnum(int num)
 {
-   int bdv;
+   int bdv, n;
    int oldbddvarnum = bddvarnum;
 
       /* The node table does not exist yet; building the variable nodes
@@ -360,8 +360,6 @@ int bdd_setvarnum(int num)
    if (!bddrunning)
       return bdd_error(BDD_RUNNING);
 
-   bdd_disable_reorder();
-      
    if (num < 1  ||  num >= MAXVAR)
    {
       bdd_error(BDD_RANGE);
@@ -420,6 +418,7 @@ int bdd_setvarnum(int num)
       bddrefstackend = bddrefstack + refstack_slots;
    }
 
+   bdd_disable_reorder();
    for(bdv=bddvarnum ; bddvarnum < num; bddvarnum++)
    {
       bddvarset[bddvarnum*2] = PUSHREF( bdd_makenode(bddvarnum, 0, 1) );
@@ -429,6 +428,13 @@ int bdd_setvarnum(int num)
       if (bdderrorcond)
       {
 	 bddvarnum = bdv;
+	    /* Drop the new variables' nodes: reordering would index its
+	       per-variable tables with their levels. */
+	 for (n=2 ; n<bddnodesize ; n++)
+	    if (LEVEL(n) >= bdv  &&  LEVEL(n) != MAXLEVEL)
+	       LEVEL(n) = bddnodes[n].refcou = 0;
+	 bdd_gbc();
+	 bdd_enable_reorder();
 	 return -bdderrorcond;
       }
       

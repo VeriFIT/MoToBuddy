@@ -564,4 +564,15 @@ PASS: a negative variable in a node line is BDD_FORMAT
 PASS: a load that fails in the node section leaves the root false
 PASS: 900 forward references are resolved
 
-Summary: 507 passed, 0 failed
+== setvarnum and automatic reordering ==
+PASS: the function triggers automatic reordering
+PASS: also after setvarnum to the current count
+PASS: also after extvarnum(0)
+PASS: also after adding variables
+PASS: also after BDD_RANGE
+PASS: also after BDD_DECVNUM
+PASS: also after BDD_NODENUM
+PASS: an explicit reordering after BDD_NODENUM keeps the nodes intact
+PASS: a setvarnum that changes nothing keeps reordering disabled
+
+Summary: 516 passed, 0 failed
