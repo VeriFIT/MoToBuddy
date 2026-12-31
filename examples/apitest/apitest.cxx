@@ -21,6 +21,10 @@
 #include <string>
 #include <vector>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include "bdd.h"
 #include "fdd.h"
 #include "bvec.h"
@@ -849,8 +853,7 @@ static void test_io() {
         "@BDD\n%Root 1\n",                                   /* no %Name, no %Vars */
         "@BDD\n%Name g\n%Root 0\n",                         /* no %Vars */
         "@BDD\n%Vars 3\n%Root 1\n",                         /* no %Name */
-        /* No %Vars: rejected before the ordering is allocated, so no
-         * malloc(0) and nothing to leak; the result is BDD_FORMAT either way. */
+        /* No %Vars: the ordering cannot be checked. */
         "@BDD\n%Name g\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[0] 0 1\n",
     };
     for (const char *text : missing) {
@@ -2135,6 +2138,60 @@ static void test_fdd_bad_size() {
 }
 
 /* ------------------------------------------------------------------------=
+ * Memory leaks of bdd_addvarblock and bdd_load (#56)
+ * ---------------------------------------------------------------------= */
+
+/* Whether repeated calls of fn leave allocated memory behind. Only glibc can
+ * tell; elsewhere, and under AddressSanitizer (which reports leaks itself),
+ * the answer is always no. */
+static bool leaks(const std::function<void()> &fn) {
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 33)
+    for (int i = 0; i < 10; ++i) /* first calls may fill caches */
+        fn();
+    size_t before = mallinfo2().uordblks;
+    for (int i = 0; i < 100; ++i)
+        fn();
+    return mallinfo2().uordblks >= before + 100 * sizeof(void *);
+#else
+    fn();
+    return false;
+#endif
+}
+
+static void test_leaks() {
+    printf("\n== leaks ==\n");
+    bdd_init(10000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(4);
+
+    bdd pair = bdd_ithvar(0) & bdd_ithvar(1), gap = bdd_ithvar(1) & bdd_ithvar(2);
+    int res = 0;
+    EXPECT(!leaks([&] { res = bdd_addvarblock(pair, BDD_REORDER_FREE); }) && res >= 0, "addvarblock does not leak");
+    EXPECT(!leaks([&] { res = bdd_addvarblock(gap, BDD_REORDER_FREE); }) && res == BDD_VARBLK,
+           "addvarblock that fails does not leak");
+
+    const struct {
+        const char *text;
+        int res;
+        const char *msg;
+    } loads[] = {
+        {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\n5[0] 0 1\n", 0, "load does not leak"},
+        {"@BDD\n%Name g\n%Vars 3\n%Ordering 0 1 2\n%Root 1\n", BDD_FORMAT, "load without %Root before %Ordering does not leak"},
+        {"@BDD\n%Name g\n%Vars 3\n%Root 1\n%Ordering 0 1 2\n", 0, "load of a constant does not leak"},
+        {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1\n", BDD_FORMAT, "load with a short %Ordering does not leak"},
+        {"@BDD\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\n5[0] 0 1\n", BDD_FORMAT, "load without %Name does not leak"},
+        {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\nbad\n", BDD_FORMAT, "load with a bad node line does not leak"},
+        {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\n5[-1] 0 1\n", BDD_FORMAT, "load with a negative variable does not leak"},
+    };
+    for (const auto &l : loads) {
+        bdd r;
+        EXPECT(!leaks([&] { res = load_text(l.text, r); }) && res == l.res, l.msg);
+    }
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
  * Main
  * ---------------------------------------------------------------------= */
 
@@ -2164,6 +2221,7 @@ int main() {
     test_load_headers();
     test_setvarnum_reorder();
     test_fdd_bad_size();
+    test_leaks();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -88,7 +88,6 @@ static int       lh_freepos;
 static int       lh_nodenum        = LH_INIT_VALUE;    // current size of the hashtable (if not specified, LH_INIT_VALUE)
 static float     lh_realloc_factor = LH_INIT_REALLOC_FACTOR; // if nodenum is known,changes to 1 (realloc propably won't be necessary)
 static int       lh_count          = 0; // current number of nodes in hashtable
-static int      *loadvar2level;
 static unresolved_node *un_nodes   = NULL;
 static int       unresolved        = 0;
 static int       unresolved_size   = LH_INIT_VALUE;
@@ -823,14 +822,10 @@ int bdd_load(FILE *ifile, BDD *root)
                   return bdd_error(BDD_FORMAT);
                }
 
-               if ((loadvar2level=(int*)malloc(sizeof(int)*vnum)) == NULL){
-                  free(line);
-                  return bdd_error(BDD_MEMORY);
-               }
                for (n=0 ; n<vnum ; n++) 
                {
                   token = strtok(NULL, " ");
-                  if(token == NULL || (loadvar2level[n] = parseInt(token)) < 0){
+                  if(token == NULL || parseInt(token) < 0){
                      free(line);
                      return bdd_error(BDD_FORMAT);
                   }
@@ -886,7 +881,6 @@ int bdd_load(FILE *ifile, BDD *root)
       bdd_delref(lh_table[n].data);
 
    free(lh_table);
-   free(loadvar2level);
    *root = 0;
    if (tmproot < 0)
       return tmproot;
@@ -972,8 +966,11 @@ static int bdd_loaddata(FILE *ifile)
       {
          continue;
       }
-      if (sscanf(line,"%d[%d] %d %d", &key, &var, &low, &high) != 4)
-	      return bdd_error(BDD_FORMAT);
+      if (sscanf(line,"%d[%d] %d %d", &key, &var, &low, &high) != 4  ||  var < 0)
+      {
+         free(line);
+         return bdd_error(BDD_FORMAT);
+      }
    int lowH  = low;
    int highH = high;
       if (low >= 2)
@@ -981,8 +978,6 @@ static int bdd_loaddata(FILE *ifile)
       if (high >= 2)
 	 highH = loadhash_get(high);
 
-      if ( var<0 )
-         return bdd_error(BDD_FORMAT);
       if ( highH<0 || lowH<0 )
       {
          add_unresolved(key, var, high, low);
@@ -1001,6 +996,7 @@ static int bdd_loaddata(FILE *ifile)
       }
    }
 
+   free(line);
    while(unresolved != 0)
    {
       int preunresolved = unresolved;

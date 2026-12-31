@@ -585,4 +585,15 @@ PASS: no domain and no variable is added
 PASS: valid domains can still be added
 PASS: a later bad size leaves the existing domains alone
 
-Summary: 524 passed, 0 failed
+== leaks ==
+PASS: addvarblock does not leak
+PASS: addvarblock that fails does not leak
+PASS: load does not leak
+PASS: load without %Root before %Ordering does not leak
+PASS: load of a constant does not leak
+PASS: load with a short %Ordering does not leak
+PASS: load without %Name does not leak
+PASS: load with a bad node line does not leak
+PASS: load with a negative variable does not leak
+
+Summary: 533 passed, 0 failed
