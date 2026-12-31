@@ -570,6 +570,20 @@ static void test_ite() {
            "ite after a non-Boolean f still works");
     EXPECT(mtbdd_ite(bad_f, a, a) == a && g_mtbdd_error == 0,
            "ite(f, g, g) returns g without looking at f");
+
+    /* The bad leaf on the HIGH side, below other variables, and with inner
+     * g and h: the error leaves the reference stack as it was. */
+    BDD deep_f = bdd_addref(bdd_makenode(0, 1, bdd_makenode(1, 0, bdd_makenode(2, 1, t2))));
+    BDD inner_g = bdd_addref(bdd_makenode(1, a, b));
+    BDD inner_h = bdd_addref(bdd_makenode(2, b, a));
+    int *stack_before = bddrefstacktop;
+    g_mtbdd_error = 0;
+    BDD nb3 = mtbdd_ite(deep_f, inner_g, inner_h);
+    EXPECT(g_mtbdd_error == BDD_ILLBDD && nb3 == 0 && bddrefstacktop == stack_before,
+           "ite with a non-Boolean leaf deep in f reports BDD_ILLBDD and unwinds the reference stack");
+    bdd_delref(inner_h);
+    bdd_delref(inner_g);
+    bdd_delref(deep_f);
     bdd_delref(bad_f);
     bdd_error_hook(bdd_default_errhandler);
 

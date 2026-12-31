@@ -1063,10 +1063,16 @@ BDD mtbdd_set_decision(BDD f, BDD g, BDD h){
    return f;
 }
 
-/* Set by mtbdd_ite_rec when the condition f reaches an MTBDD leaf other
- * than 0 or 1: f must be a Boolean BDD. */
-static int mtbdd_ite_nonbool;
-
+/**
+ * @brief If-then-else: g where f is 1, h where f is 0.
+ *
+ * @param f Condition: a Boolean BDD (its only leaves are 0 and 1)
+ * @param g MTBDD for the assignments where f is 1
+ * @param h MTBDD for the assignments where f is 0
+ *
+ * @return The result; bddfalse after reporting BDD_ILLBDD for an id outside
+ *         the node table, or for an f with a leaf other than 0 and 1
+ */
 BDD mtbdd_ite(BDD f, BDD g, BDD h){
    BDD res;
 
@@ -1074,20 +1080,23 @@ BDD mtbdd_ite(BDD f, BDD g, BDD h){
    CHECKa(g, bddfalse);
    CHECKa(h, bddfalse);
 
-   mtbdd_ite_nonbool = 0;
    res = mtbdd_ite_rec(f,g,h);
-   if (mtbdd_ite_nonbool) {
+   if (res < 0) {
       bdd_error(BDD_ILLBDD);
       return bddfalse;
    }
    return res;
 }
 
+/* Recursion of mtbdd_ite. Returns -1, and caches nothing on the way up, if
+ * f reaches a leaf other than 0 and 1: such a leaf has no children, its
+ * LOW/HIGH hold a value index. */
 BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
 
    BddCacheData *entry;
    BDD res;
-   
+   int top;
+
    if (ISZERO(f))
       return h;
    if (ISONE(f))
@@ -1095,12 +1104,8 @@ BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
    if(g == h){
       return g;
    }
-   if (ISTERMINAL(f)) {
-      /* Not a Boolean condition: its LOW/HIGH hold a value index, not
-       * children. Flag it for mtbdd_ite and return any valid node. */
-      mtbdd_ite_nonbool = 1;
-      return g;
-   }
+   if (ISTERMINAL(f))
+      return -1;
 
    entry = BddCache_lookup(&mtbdd_cache_ite, HASH3(f,g,h));
    if(BddCache_is_valid(&mtbdd_cache_ite, entry) &&
@@ -1108,66 +1113,36 @@ BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
       return entry->r.res;
    }
 
-   // ite is recursively called in lows/highs of the nodes, that have the lowest level out of three -> 
-   // therefore it will never be called on a terminal node with low/high -> no need to consider the problems
-   if (LEVEL(f) == LEVEL(g)){
-      if (LEVEL(f) == LEVEL(h)){ // f,g,h have the same level, so they cannot be terminals
-         PUSHREF(mtbdd_ite_rec(LOW(f), LOW(g), LOW(h)) );
-         PUSHREF(mtbdd_ite_rec(HIGH(f), HIGH(g), HIGH(h)) );
-         res = bdd_makenode(LEVEL(f), READREF(2), READREF(1));
-      }
-      else if (LEVEL(f) < LEVEL(h)){
-         PUSHREF( mtbdd_ite_rec(LOW(f), LOW(g), h) );
-         PUSHREF( mtbdd_ite_rec(HIGH(f), HIGH(g), h) );
-         res = bdd_makenode(LEVEL(f), READREF(2), READREF(1));
-      }
-      else{ /* f > h */
-         PUSHREF( mtbdd_ite_rec(f, g, LOW(h)) );
-         PUSHREF( mtbdd_ite_rec(f, g, HIGH(h)) );
-         res = bdd_makenode(LEVEL(h), READREF(2), READREF(1));
-      }
-   }
-   else if (LEVEL(f) < LEVEL(g)){
-      if (LEVEL(f) == LEVEL(h)){
-         PUSHREF( mtbdd_ite_rec(LOW(f), g, LOW(h)) );
-         PUSHREF( mtbdd_ite_rec(HIGH(f), g, HIGH(h)) );
-         res = bdd_makenode(LEVEL(f), READREF(2), READREF(1));
-      }
-      else if (LEVEL(f) < LEVEL(h)){
-         PUSHREF( mtbdd_ite_rec(LOW(f), g, h) );
-         PUSHREF( mtbdd_ite_rec(HIGH(f), g, h) );
-         res = bdd_makenode(LEVEL(f), READREF(2), READREF(1));
-      }
-      else{ /* f > h */
-         PUSHREF( mtbdd_ite_rec(f, g, LOW(h)) );
-         PUSHREF( mtbdd_ite_rec(f, g, HIGH(h)) );
-         res = bdd_makenode(LEVEL(h), READREF(2), READREF(1));
-      }
-   }
-   else{ /* f > g */
-      if (LEVEL(g) == LEVEL(h)){
-         PUSHREF( mtbdd_ite_rec(f, LOW(g), LOW(h)) );
-         PUSHREF( mtbdd_ite_rec(f, HIGH(g), HIGH(h)) );
-         res = bdd_makenode(LEVEL(g), READREF(2), READREF(1));
-      }
-      else if (LEVEL(g) < LEVEL(h)){
-         PUSHREF( mtbdd_ite_rec(f, LOW(g), h) );
-         PUSHREF( mtbdd_ite_rec(f, HIGH(g), h) );
-         res = bdd_makenode(LEVEL(g), READREF(2), READREF(1));
-      }
-      else{ /* g > h */
-         PUSHREF( mtbdd_ite_rec(f, g, LOW(h)) );
-         PUSHREF( mtbdd_ite_rec(f, g, HIGH(h)) );
-         res = bdd_makenode(LEVEL(h), READREF(2), READREF(1));
-      }
-   }
+   /* Split on the topmost variable of the three. f is an inner node here, so
+    * that level is a variable's; an argument on it is an inner node too
+    * (constants and leaves lie below every variable) and gives its children,
+    * any other argument does not depend on the variable and is passed on. */
+   top = LEVEL(f);
+   if (LEVEL(g) < top)
+      top = LEVEL(g);
+   if (LEVEL(h) < top)
+      top = LEVEL(h);
 
+   res = mtbdd_ite_rec(LEVEL(f) == top ? LOW(f) : f,
+                       LEVEL(g) == top ? LOW(g) : g,
+                       LEVEL(h) == top ? LOW(h) : h);
+   if (res < 0)
+      return -1;
+   PUSHREF(res);
+
+   res = mtbdd_ite_rec(LEVEL(f) == top ? HIGH(f) : f,
+                       LEVEL(g) == top ? HIGH(g) : g,
+                       LEVEL(h) == top ? HIGH(h) : h);
+   if (res < 0) {
+      POPREF(1);
+      return -1;
+   }
+   PUSHREF(res);
+
+   res = bdd_makenode(top, READREF(2), READREF(1));
    POPREF(2);
 
-   /* A result built from a non-Boolean f is garbage: keep it out of the
-    * cache so that a later call reports the error again. */
-   if (!mtbdd_ite_nonbool)
-      BddCache_store(entry, &mtbdd_cache_ite, f, g, h, res);
+   BddCache_store(entry, &mtbdd_cache_ite, f, g, h, res);
    return res;
 
 }
