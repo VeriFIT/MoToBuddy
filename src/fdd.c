@@ -129,6 +129,10 @@ int fdd_extdomain(int *dom, int num)
 
    if (!bddrunning)
       return bdd_error(BDD_RUNNING);
+
+   for (n=0 ; n<num ; n++)
+      if (dom[n] <= 0  ||  dom[n] > INT_MAX/2)
+	 return bdd_error(BDD_RANGE);
    
       /* Build domain table */
    if (domain == NULL)  /* First time */
@@ -1033,12 +1037,6 @@ static void Domain_done(Domain* d)
 static void Domain_allocate(Domain* d, int range)
 {
    int calcsize = 2;
-   
-   if (range <= 0  || range > INT_MAX/2)
-   {
-      bdd_error(BDD_RANGE);
-      return;
-   }
 
    d->realsize = range;
    d->binsize = 1;
