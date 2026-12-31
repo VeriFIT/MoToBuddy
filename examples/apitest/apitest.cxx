@@ -11,6 +11,7 @@
  */
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2110,6 +2111,30 @@ static void test_setvarnum_reorder() {
 }
 
 /* ------------------------------------------------------------------------=
+ * fdd_extdomain rejects a bad domain size and adds nothing (#51)
+ * ---------------------------------------------------------------------= */
+
+static void test_fdd_bad_size() {
+    printf("\n== fdd domain sizes ==\n");
+    bdd_init(1000, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+
+    for (int size : {0, -1, INT_MAX / 2 + 1}) {
+        int dom[2] = {4, size};
+        g_last_error = 0;
+        EXPECT(fdd_extdomain(dom, 2) == BDD_RANGE && g_last_error == BDD_RANGE, "a bad domain size is BDD_RANGE");
+        EXPECT(fdd_domainnum() == 0 && bdd_varnum() == 0, "no domain and no variable is added");
+    }
+    int good[2] = {4, 1};
+    EXPECT(fdd_extdomain(good, 2) == 0 && fdd_domainnum() == 2 && bdd_varnum() == 3, "valid domains can still be added");
+    int zero[1] = {0};
+    EXPECT(fdd_extdomain(zero, 1) == BDD_RANGE && fdd_domainnum() == 2 && fdd_domainsize(0) == 4,
+           "a later bad size leaves the existing domains alone");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
  * Main
  * ---------------------------------------------------------------------= */
 
@@ -2138,6 +2163,7 @@ int main() {
     test_bvec_extras();
     test_load_headers();
     test_setvarnum_reorder();
+    test_fdd_bad_size();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

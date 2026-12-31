@@ -575,4 +575,14 @@ PASS: also after BDD_NODENUM
 PASS: an explicit reordering after BDD_NODENUM keeps the nodes intact
 PASS: a setvarnum that changes nothing keeps reordering disabled
 
-Summary: 516 passed, 0 failed
+== fdd domain sizes ==
+PASS: a bad domain size is BDD_RANGE
+PASS: no domain and no variable is added
+PASS: a bad domain size is BDD_RANGE
+PASS: no domain and no variable is added
+PASS: a bad domain size is BDD_RANGE
+PASS: no domain and no variable is added
+PASS: valid domains can still be added
+PASS: a later bad size leaves the existing domains alone
+
+Summary: 524 passed, 0 failed
