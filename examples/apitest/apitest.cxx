@@ -2264,12 +2264,49 @@ static void test_setvarnum_callers() {
 }
 
 /* ------------------------------------------------------------------------=
+ * bdd_load frees its table of unresolved nodes (#74)
+ * ---------------------------------------------------------------------= */
+
+/* The table used to be allocated by the first load that met a forward
+ * reference and kept for good, so this has to be the first such load of the
+ * process: main runs it before the other tests. */
+static void test_load_frees_unresolved() {
+    printf("\n== load frees the unresolved nodes ==\n");
+    bdd_init(10000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(3);
+    const char *ordered = "@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n4[1] 0 1\n5[0] 0 4\n";
+    const char *forward = "@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n5[0] 0 4\n4[1] 0 1\n";
+    const char *unresolvable = "@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n5[0] 0 4\n";
+    bdd r, both = bdd_ithvar(0) & bdd_ithvar(1);
+    EXPECT(load_text(ordered, r) == 0 && r == both, "load of nodes listed children first");
+    /* As in leaks(): only glibc can tell, elsewhere the answer is no. */
+    bool kept = false;
+#if defined(APITEST_HAVE_MALLINFO2)
+    size_t before = mallinfo2().uordblks;
+#endif
+    int fwd = load_text(forward, r);
+    bool fwd_ok = fwd == 0 && r == both;
+    int bad = load_text(unresolvable, r);
+#if defined(APITEST_HAVE_MALLINFO2)
+    kept = mallinfo2().uordblks >= before + 1000;
+#endif
+    EXPECT(!kept, "loads with a forward reference leave no memory allocated");
+    EXPECT(fwd_ok, "load of a node that refers to a later one");
+    EXPECT(bad == BDD_FORMAT && r == bddfalse, "a node that is never defined is BDD_FORMAT");
+    EXPECT(load_text(forward, r) == 0 && r == both, "a forward reference loads again after a failed load");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
  * Main
  * ---------------------------------------------------------------------= */
 
 int main() {
     printf("MoToBuddy BDD API test suite\n");
 
+    test_load_frees_unresolved(); /* has to come first, see there */
     test_kernel();
     test_operators();
     test_reorder();

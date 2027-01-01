@@ -877,6 +877,13 @@ int bdd_load(FILE *ifile, BDD *root)
 
    tmproot = bdd_loaddata(ifile);
 
+      /* The table of unresolved nodes is only needed while one file is
+         read; the next load starts with a new one of the initial size. */
+   free(un_nodes);
+   un_nodes = NULL;
+   unresolved = 0;
+   unresolved_size = LH_INIT_VALUE;
+
    for (n=0 ; n<lh_nodenum ; n++)
       bdd_delref(lh_table[n].data);
 

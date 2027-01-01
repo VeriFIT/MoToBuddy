@@ -1,5 +1,12 @@
 MoToBuddy BDD API test suite
 
+== load frees the unresolved nodes ==
+PASS: load of nodes listed children first
+PASS: loads with a forward reference leave no memory allocated
+PASS: load of a node that refers to a later one
+PASS: a node that is never defined is BDD_FORMAT
+PASS: a forward reference loads again after a failed load
+
 == kernel ==
 PASS: not running before bdd_init
 PASS: running after bdd_init
@@ -611,4 +618,4 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
-Summary: 546 passed, 0 failed
+Summary: 551 passed, 0 failed
