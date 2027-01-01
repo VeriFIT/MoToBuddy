@@ -983,6 +983,29 @@ static void test_guarded_variants() {
     EXPECT(strstr(buf, "digraph") != nullptr && strstr(buf, "\"3\"") != nullptr,
            "mtbdd dot output contains leaf values");
 
+    /* A type without a to-string function (#63): the error is reported, the
+     * terminal gets a placeholder label, and the marks are cleared. The
+     * NULL function used to be called. */
+    BDD unprintable = mtbdd_maketerminal(strdup("s"), f.str_type);
+    BDD mixed = bdd_addref(bdd_makenode(0, LOW(LOW(left)), unprintable));
+    bdd_error_hook(record_mtbdd_error);
+    g_mtbdd_error = 0;
+    tmp = tmpfile();
+    buddy_mtbdd_fprintdot(tmp, mixed);
+    rewind(tmp);
+    n = fread(buf, 1, sizeof buf - 1, tmp);
+    buf[n] = 0;
+    fclose(tmp);
+    bdd_error_hook(bdd_default_errhandler);
+    EXPECT(g_mtbdd_error == BDD_OP,
+           "mtbdd dot output reports BDD_OP for a type without a to-string function");
+    EXPECT(strstr(buf, "[label=\"?\", style=filled,shape=box];") != nullptr &&
+               strstr(buf, "\"1\"") != nullptr && n >= 2 && strcmp(buf + n - 2, "}\n") == 0,
+           "mtbdd dot output stays well formed, with a placeholder for that terminal");
+    EXPECT(!MARKED(mixed) && !MARKED(unprintable) && !MARKED(LOW(mixed)),
+           "mtbdd dot output leaves no node marked after the error");
+    bdd_delref(mixed);
+
     g_guard_fixture = nullptr;
     teardown();
 }

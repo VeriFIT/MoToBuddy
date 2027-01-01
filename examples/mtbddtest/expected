@@ -130,6 +130,10 @@ PASS: operation_guarded with a control only transforms the HIGH branch
 PASS: operation_guarded of false
 PASS: leaf_count unmarks, so a second count agrees
 PASS: mtbdd dot output contains leaf values
+Missing custom to-string function for terminal type 1.
+PASS: mtbdd dot output reports BDD_OP for a type without a to-string function
+PASS: mtbdd dot output stays well formed, with a placeholder for that terminal
+PASS: mtbdd dot output leaves no node marked after the error
 
 == differential: random MTBDDs ==
 PASS: apply (add and mul) agrees with value tables on 120 random cases
@@ -346,5 +350,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=236 failed=0 xfailed=3
+passed=239 failed=0 xfailed=3
 All tests passed.
