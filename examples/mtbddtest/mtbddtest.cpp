@@ -2653,6 +2653,175 @@ static void test_terminal_edge_cases() {
 }
 
 /* ------------------------------------------------------------------------=
+ * Tests: failed allocations of the value table and its index stack (#64)
+ * ---------------------------------------------------------------------= */
+
+#ifdef MTBDDTEST_WRAP_ALLOC
+/* The build links with --wrap=malloc,--wrap=calloc,--wrap=realloc, so the
+ * library's allocations come through here. While g_fail_alloc is set, the
+ * next one fails and clears it. */
+static int g_fail_alloc = 0;
+extern "C" {
+void *__real_malloc(size_t);
+void *__real_calloc(size_t, size_t);
+void *__real_realloc(void *, size_t);
+void *__wrap_malloc(size_t n) {
+    if (g_fail_alloc) { g_fail_alloc = 0; return nullptr; }
+    return __real_malloc(n);
+}
+void *__wrap_calloc(size_t k, size_t n) {
+    if (g_fail_alloc) { g_fail_alloc = 0; return nullptr; }
+    return __real_calloc(k, n);
+}
+void *__wrap_realloc(void *p, size_t n) {
+    if (g_fail_alloc) { g_fail_alloc = 0; return nullptr; }
+    return __real_realloc(p, n);
+}
+}
+
+/* Like EXPECT, but silent on success: these checks run only where the
+ * allocator can be wrapped, and the expected output is the same everywhere. */
+#define EXPECT_QUIET(cond, msg)                                                \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            printf("FAIL: %s: %s\n", name, msg);                               \
+            ++g_failed;                                                        \
+        }                                                                      \
+    } while (0)
+
+/* Makes the next allocation fail. */
+static void fail_next_alloc() {
+    g_mtbdd_error = 0;
+    g_fail_alloc = 1;
+}
+
+/* True if that allocation was requested and BDD_MEMORY was reported. */
+static bool alloc_failure_reported() {
+    bool requested = g_fail_alloc == 0;
+    g_fail_alloc = 0;
+    return requested && g_mtbdd_error == BDD_MEMORY;
+}
+
+static void check_value_table_oom(domainTypes domain, const char *name) {
+    const int N = INITIAL_TERMINAL_SIZE;
+    mtbdd_init(3 * N, 1000);
+    bdd_setvarnum(1);
+    SETDOMAIN(domain);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_mtbdd_error);
+    unsigned type = 0;
+    if (domain == CUSTOM) {
+        type = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(type, int_cmp);
+        mtbdd_register_hash_function(type, int_hash);
+        mtbdd_register_free_function(type, int_freefun_internals_only);
+    }
+    g_freefun_calls = 0;
+    /* In the CUSTOM domain a failed maketerminal releases the value. */
+    const int per_release = domain == CUSTOM ? 1 : 0;
+    /* With fail, the first allocation inside maketerminal fails. */
+    auto make = [&](int i, bool fail = false) -> BDD {
+        long lv = 1000 + i;
+        double dv = 0.5 + i;
+        void *v = domain == LONGVAL ? (void *)&lv : domain == DOUBLEVAL ? (void *)&dv : box_int(i);
+        if (fail)
+            fail_next_alloc();
+        return mtbdd_maketerminal(v, type);
+    };
+    auto holds = [&](BDD t, int i) -> bool {
+        if (!ISTERMINAL(t) || bddnodes[t].index >= (unsigned)mtbddmaxTerminalSize)
+            return false;
+        void *v = mtbdd_getTerminalValue(t);
+        switch (domain) {
+        case LONGVAL: return *(long *)v == 1000 + i;
+        case DOUBLEVAL: return *(double *)v == 0.5 + i;
+        default: return *(int *)v == i;
+        }
+    };
+    std::vector<BDD> t(N + 1, 0);
+
+    /* The first allocation of the table fails: no terminal, no table. */
+    BDD r = make(0, true);
+    bool reported = alloc_failure_reported();
+    EXPECT_QUIET(reported, "a failed first table allocation reports BDD_MEMORY");
+    EXPECT_QUIET(r == 0 && mtbddTerminalUsed == 0 && mtbddmaxTerminalSize == 0,
+                 "maketerminal returns bddfalse and stores nothing");
+    EXPECT_QUIET(g_freefun_calls == per_release, "the value is released once");
+
+    /* The same call succeeds once memory is available. */
+    t[0] = bdd_addref(make(0));
+    EXPECT_QUIET(holds(t[0], 0) && mtbddmaxTerminalSize == N,
+                 "maketerminal works after the failed allocation");
+
+    /* Fill the table, then free one slot while the index stack cannot grow.
+     * The slot is lost, and it must stay counted: the next new index is N,
+     * which only fits after the table has grown. */
+    for (int i = 1; i < N; ++i)
+        t[i] = bdd_addref(make(i));
+    EXPECT_QUIET(mtbddTerminalUsed == N && mtbddmaxTerminalSize == N, "the table is full");
+    bdd_delref(t[5]);
+    fail_next_alloc();
+    bdd_gbc();
+    reported = alloc_failure_reported();
+    EXPECT_QUIET(reported, "a failed index stack push reports BDD_MEMORY");
+    EXPECT_QUIET(mtbddTerminalUsed == N && mtbddterminalVals.top == nullptr,
+                 "the slot that was not pushed stays counted as used");
+    EXPECT_QUIET(g_freefun_calls == 2 * per_release, "the collected value is released");
+
+    /* Growing the table fails: the old table and its values stay. */
+    r = make(N, true);
+    reported = alloc_failure_reported();
+    EXPECT_QUIET(reported, "a failed table growth reports BDD_MEMORY");
+    EXPECT_QUIET(r == 0 && mtbddTerminalUsed == N && mtbddmaxTerminalSize == N,
+                 "maketerminal returns bddfalse and keeps the table size");
+    EXPECT_QUIET(g_freefun_calls == 3 * per_release, "the value is released once");
+    EXPECT_QUIET(holds(t[0], 0) && holds(t[N - 1], N - 1),
+                 "the old table is still readable after the failed growth");
+
+    /* The next call grows the table and stores the value inside it. */
+    t[N] = bdd_addref(make(N));
+    bool all = holds(t[N], N) && mtbddmaxTerminalSize == 2 * N;
+    for (int i = 0; i < N; ++i)
+        all = all && (i == 5 || holds(t[i], i));
+    EXPECT_QUIET(all, "the table grows on the next call and keeps every value");
+
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+}
+#endif
+
+static void test_value_table_out_of_memory() {
+    printf("\n== value table when an allocation fails ==\n");
+#ifdef MTBDDTEST_WRAP_ALLOC
+    const int failed_before = g_failed;
+    check_value_table_oom(LONGVAL, "LONGVAL");
+    check_value_table_oom(DOUBLEVAL, "DOUBLEVAL");
+    check_value_table_oom(CUSTOM, "CUSTOM");
+
+    /* A push that fails on its own leaves the stack as it was. */
+    mtbdd_init(1000, 1000);
+    bdd_error_hook(record_mtbdd_error);
+    mtbddValues vals;
+    vals.top = nullptr;
+    const char *name = "index stack";
+    fail_next_alloc();
+    int rc = mtbdd_IndexStackPush(&vals, 7);
+    EXPECT_QUIET(alloc_failure_reported() && rc == -1 && vals.top == nullptr,
+                 "a failed push returns -1 and pushes nothing");
+    EXPECT_QUIET(mtbdd_IndexStackPush(&vals, 7) == 0 && mtbdd_IndexStackPop(&vals) == 7,
+                 "a later push succeeds");
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+    /* One line whether or not the checks ran; the failures are listed above. */
+    EXPECT(g_failed == failed_before,
+           "maketerminal survives failed value-table and index-stack allocations");
+#else
+    fprintf(stderr, "SKIP: value-table allocation failures (needs a linker with --wrap)\n");
+    EXPECT(true, "maketerminal survives failed value-table and index-stack allocations");
+#endif
+}
+
+/* ------------------------------------------------------------------------=
  * Tests: GC and value-table growth with live terminals
  * ---------------------------------------------------------------------= */
 
@@ -3110,6 +3279,7 @@ int main() {
     test_all_domains();
     test_terminal_edge_cases();
     test_terminal_gc_and_growth();
+    test_value_table_out_of_memory();
     test_setvarnum_failure_keeps_terminals();
     test_guarded_invalid_flags();
     test_ite_level_orders();

@@ -308,6 +308,9 @@ PASS: CUSTOM leaves are found among internal nodes in shared buckets
 PASS: CUSTOM value table grows past its initial size
 PASS: CUSTOM: GC after growth keeps live leaves and reuses freed slots
 
+== value table when an allocation fails ==
+PASS: maketerminal survives failed value-table and index-stack allocations
+
 == failed setvarnum keeps terminals ==
 PASS: setvarnum beyond the node limit fails
 PASS: the terminal keeps its value and stays interned
@@ -350,5 +353,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=239 failed=0 xfailed=3
+passed=240 failed=0 xfailed=3
 All tests passed.
