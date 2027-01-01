@@ -276,14 +276,18 @@ PASS: apply works again once the compare is restored
 PASS: an apply operation returning NULL gives the constant 0
 PASS: delete_terminal ignores NULL and internal nodes
 PASS: set_decision rewires LOW/HIGH in place and returns the node
+Error: trying to get terminal value of non-terminal node 9 with level 0, high 8, low 6
+Error: trying to get terminal value of non-terminal node 9 with level 0, high 8, low 6
+PASS: getTerminalValue and getvaluep on an internal CUSTOM node report BDD_NOTTERMINAL and return NULL
 PASS: delete_terminal ignores a slot with an unknown type or index
 PASS: delete_terminal twice frees the value once
 Error: trying to get terminal value of non-terminal node 8 with level 0, high 7, low 6
-PASS: getTerminalValue on an internal node reports BDD_OP
-XFAIL: getTerminalValue on an internal node returns NULL after the error
-Error: trying to get terminal value of non-terminal node BddNode 0 with level 0, high 7, low 6
-PASS: getvaluep on an internal node reports BDD_OP
-XFAIL: getvaluep on an internal node returns NULL after the error
+PASS: getTerminalValue on an internal node reports BDD_NOTTERMINAL
+PASS: getTerminalValue on an internal node returns NULL after the error
+Error: trying to get terminal value of non-terminal node 8 with level 0, high 7, low 6
+PASS: getvaluep on an internal node reports BDD_NOTTERMINAL
+PASS: getvaluep on an internal node returns NULL after the error
+PASS: getTerminalValue and get_terminal_type report BDD_ILLBDD for ids outside the table
 PASS: insertvalue in the INTVAL domain returns -1
 PASS: findterminal in the INTVAL domain skips terminals without a table slot
 PASS: CHARVAL: maketerminal and insertvalue return -1
@@ -342,5 +346,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=232 failed=0 xfailed=5
+passed=236 failed=0 xfailed=3
 All tests passed.

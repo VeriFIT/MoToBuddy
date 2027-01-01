@@ -440,21 +440,34 @@ unsigned mtbdd_terminal_hash_gbc(void *value, mtbdd_terminal_type type){
 
 /* APPLY */
 
+/* Report BDD_NOTTERMINAL for node (id id) when its terminal value is
+ * asked for; returns NULL for the caller to pass on. The fields are read
+ * through node, so a pointer outside the table is not re-indexed. */
+static void *mtbdd_value_of_nonterminal(const BddNode *node, int id)
+{
+   printf("Error: trying to get terminal value of non-terminal node %d with level %d, high %d, low %d\n",
+          id, node->level, node->high, node->low);
+   bdd_error(BDD_NOTTERMINAL);
+   return NULL;
+}
+
 /**
  * @brief Function to obtain pointer to the value associated with given terminal.
  * 
  * @param terminal ID of the terminal node
  * 
- * @return Pointer to the value
+ * @return Pointer to the value; NULL for the constants 0 and 1, after
+ *         reporting BDD_ILLBDD for an id outside the node table, and after
+ *         reporting BDD_NOTTERMINAL for a node that is not a terminal
  */
 void *mtbdd_getTerminalValue(BDD terminal){
+   if (terminal < 0 || terminal >= bddnodesize) {
+      bdd_error(BDD_ILLBDD);
+      return NULL;
+   }
    if(ISCONST(terminal)) {return NULL;}
-   if(!ISTERMINAL(terminal)){
-      printf("Error: trying to get terminal value of non-terminal node %d with level %d, high %d, low %d\n", 
-         terminal, LEVEL(terminal), 
-         HIGH(terminal), LOW(terminal));
-      bdd_error(BDD_OP); // TODO add better error
-    }
+   if(!ISTERMINAL(terminal))
+      return mtbdd_value_of_nonterminal(&bddnodes[terminal], terminal);
     switch(domaintype){
         case INTVAL:
         case FLOATVAL:
@@ -477,15 +490,13 @@ void *mtbdd_getTerminalValue(BDD terminal){
  * 
  * @param node Pointer to the terminal node
  * 
- * @return Pointer to the value 
+ * @return Pointer to the value; NULL after reporting BDD_NOTTERMINAL for a
+ *         node that is not a terminal
  */
 void *mtbdd_getvaluep(BddNode* node){
 
-   if(LEVELp(node) != MAXLEVEL){
-      printf("Error: trying to get terminal value of non-terminal node BddNode %d with level %d, high %d, low %d\n", 
-         node->hash, node->level, node->high, node->low);   
-      bdd_error(BDD_OP); // TODO add better error
-   }
+   if(LEVELp(node) != MAXLEVEL)
+      return mtbdd_value_of_nonterminal(node, (int)(node - bddnodes));
     switch(domaintype){
         case INTVAL:
         case FLOATVAL:
@@ -502,7 +513,13 @@ void *mtbdd_getvaluep(BddNode* node){
     }
 }
 
+/* Type of a terminal; (mtbdd_terminal_type)-1 after reporting BDD_ILLBDD
+ * for an id outside the node table. */
 mtbdd_terminal_type mtbdd_get_terminal_type(BDD terminal) {
+   if (terminal < 0 || terminal >= bddnodesize) {
+      bdd_error(BDD_ILLBDD);
+      return (mtbdd_terminal_type)-1;
+   }
    return bddnodes[terminal].type;
 }
 

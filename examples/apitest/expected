@@ -27,6 +27,7 @@ PASS: nithvar out of range is BDD_VAR
 PASS: shrinking varnum is BDD_DECVNUM
 PASS: errstring for a known code
 PASS: errstring for an unknown code is NULL
+PASS: errstring covers the last code, BDD_NOTTERMINAL
 PASS: errstring for success is NULL
 PASS: bdd_stats reports varnum and nodenum
 PASS: bdd_cachestats readable
@@ -597,4 +598,4 @@ PASS: load without %Name does not leak
 PASS: load with a bad node line does not leak
 PASS: load with a negative variable does not leak
 
-Summary: 534 passed, 0 failed
+Summary: 535 passed, 0 failed

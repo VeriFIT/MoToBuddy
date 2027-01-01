@@ -2499,6 +2499,24 @@ static void test_terminal_edge_cases() {
     EXPECT(rewired_ok && LOW(node) == lo && HIGH(node) == hi,
            "set_decision rewires LOW/HIGH in place and returns the node");
 
+    /* CUSTOM domain: after the error on an internal node, no value is
+     * read (#46). The node's HIGH overlays the value index, so fill the
+     * value table up to that slot: a read there finds another terminal's
+     * value rather than an empty slot. */
+    std::vector<BDD> fill;
+    while (mtbddTerminalUsed <= HIGH(node))
+        fill.push_back(bdd_addref(make_int_leaf(f, 1000 + (int)fill.size())));
+    bool slot_filled = mtbddterminalVals.customPointers[HIGH(node)] != nullptr;
+    g_mtbdd_error = 0;
+    void *cv = mtbdd_getTerminalValue(node);
+    bool cv_err = g_mtbdd_error == BDD_NOTTERMINAL;
+    g_mtbdd_error = 0;
+    void *cp = mtbdd_getvaluep(&bddnodes[node]);
+    EXPECT(slot_filled && cv_err && g_mtbdd_error == BDD_NOTTERMINAL && cv == nullptr && cp == nullptr,
+           "getTerminalValue and getvaluep on an internal CUSTOM node report BDD_NOTTERMINAL and return NULL");
+    for (BDD b : fill)
+        bdd_delref(b);
+
     /* A slot shaped like a free-list entry (low == -1 overlays the type)
      * or one with a stale value index is not a live terminal. */
     BddNode fake;
@@ -2545,13 +2563,27 @@ static void test_terminal_edge_cases() {
     BDD in = bdd_addref(bdd_makenode(0, i5, i6));
     g_mtbdd_error = 0;
     void *pv = mtbdd_getTerminalValue(in);
-    EXPECT(g_mtbdd_error == BDD_OP, "getTerminalValue on an internal node reports BDD_OP");
-    XFAIL_EXPECT(pv == nullptr,
-                 "getTerminalValue on an internal node returns NULL after the error");
+    EXPECT(g_mtbdd_error == BDD_NOTTERMINAL, "getTerminalValue on an internal node reports BDD_NOTTERMINAL");
+    EXPECT(pv == nullptr, "getTerminalValue on an internal node returns NULL after the error");
     g_mtbdd_error = 0;
     void *pn = mtbdd_getvaluep(&bddnodes[in]);
-    EXPECT(g_mtbdd_error == BDD_OP, "getvaluep on an internal node reports BDD_OP");
-    XFAIL_EXPECT(pn == nullptr, "getvaluep on an internal node returns NULL after the error");
+    EXPECT(g_mtbdd_error == BDD_NOTTERMINAL, "getvaluep on an internal node reports BDD_NOTTERMINAL");
+    EXPECT(pn == nullptr, "getvaluep on an internal node returns NULL after the error");
+
+    /* Ids outside the node table (#65): BDD_ILLBDD, no read. A negative id
+     * used to pass as a constant without an error. */
+    const int bad_ids[] = {-1, -100000, bddnodesize, bddnodesize + 100000};
+    int bad_ok = 0;
+    for (int id : bad_ids) {
+        g_mtbdd_error = 0;
+        bool v_ok = mtbdd_getTerminalValue(id) == nullptr && g_mtbdd_error == BDD_ILLBDD;
+        g_mtbdd_error = 0;
+        bool t_ok = mtbdd_get_terminal_type(id) == (mtbdd_terminal_type)-1 &&
+                    g_mtbdd_error == BDD_ILLBDD;
+        bad_ok += v_ok && t_ok;
+    }
+    EXPECT(bad_ok == 4,
+           "getTerminalValue and get_terminal_type report BDD_ILLBDD for ids outside the table");
 
     /* INTVAL keeps values in the node, so there is no value table. */
     EXPECT(mtbdd_insertvalue(&v5) == -1, "insertvalue in the INTVAL domain returns -1");
