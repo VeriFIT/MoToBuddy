@@ -857,8 +857,8 @@ int bdd_load(FILE *ifile, BDD *root)
          return 0;
    }
 
-   if (vnum > bddvarnum)
-      bdd_setvarnum(vnum);
+   if (vnum > bddvarnum  &&  (n=bdd_setvarnum(vnum)) < 0)
+      return n;
 
    if (lh_nodenum < 1)   /* "%Nodes 0" on a non-constant BDD */
       lh_nodenum = 1;

@@ -2202,6 +2202,55 @@ static void test_leaks() {
 }
 
 /* ------------------------------------------------------------------------=
+ * Callers of bdd_setvarnum pass its failure on (#67)
+ * ---------------------------------------------------------------------= */
+
+static void test_setvarnum_callers() {
+    printf("\n== callers of a failing setvarnum ==\n");
+    bdd_init(500, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(2);
+    bdd_setmaxnodenum(bdd_getallocnum() + 1); /* no room for many more variables */
+
+    g_last_error = 0;
+    EXPECT(bdd_extvarnum(1000) == BDD_NODENUM && g_last_error == BDD_NODENUM && bdd_varnum() == 2,
+           "extvarnum beyond the node limit is BDD_NODENUM");
+    bdd_clear_error();
+
+    int big[20];
+    for (int i = 0; i < 20; ++i)
+        big[i] = 1 << 29; /* 20 * 29 BDD variables */
+    g_last_error = 0;
+    EXPECT(fdd_extdomain(big, 20) == BDD_NODENUM && g_last_error == BDD_NODENUM,
+           "fdd_extdomain beyond the node limit is BDD_NODENUM");
+    EXPECT(fdd_domainnum() == 0 && bdd_varnum() == 2, "and adds no domain and no variable");
+    bdd_clear_error();
+    int res = 0;
+    EXPECT(!leaks([&] {
+               res = fdd_extdomain(big, 20);
+               bdd_clear_error();
+           }) && res == BDD_NODENUM,
+           "and does not leak");
+
+    bdd r = bddtrue;
+    std::string file = "@BDD\n%Name g\n%Vars 1000\n%Nodes 1\n%Root 5\n%Ordering";
+    for (int i = 0; i < 1000; ++i)
+        file += " " + std::to_string(i);
+    file += "\n5[0] 0 1\n";
+    EXPECT(load_text(file.c_str(), r) == BDD_NODENUM && r == bddfalse && bdd_varnum() == 2,
+           "load of a file with more variables than the node limit allows is BDD_NODENUM");
+    bdd_clear_error();
+
+    bdd_setmaxnodenum(0);
+    int small[2] = {4, 8};
+    EXPECT(fdd_extdomain(small, 2) == 0 && fdd_domainnum() == 2 && fdd_varnum(1) == 3 && bdd_varnum() == 5,
+           "domains can be added once the limit is lifted");
+    EXPECT(bdd_extvarnum(3) == 5 && bdd_varnum() == 8, "and so can variables");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
  * Main
  * ---------------------------------------------------------------------= */
 
@@ -2232,6 +2281,7 @@ int main() {
     test_setvarnum_reorder();
     test_fdd_bad_size();
     test_leaks();
+    test_setvarnum_callers();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

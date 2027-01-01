@@ -598,4 +598,13 @@ PASS: load without %Name does not leak
 PASS: load with a bad node line does not leak
 PASS: load with a negative variable does not leak
 
-Summary: 535 passed, 0 failed
+== callers of a failing setvarnum ==
+PASS: extvarnum beyond the node limit is BDD_NODENUM
+PASS: fdd_extdomain beyond the node limit is BDD_NODENUM
+PASS: and adds no domain and no variable
+PASS: and does not leak
+PASS: load of a file with more variables than the node limit allows is BDD_NODENUM
+PASS: domains can be added once the limit is lifted
+PASS: and so can variables
+
+Summary: 542 passed, 0 failed

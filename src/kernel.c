@@ -468,11 +468,13 @@ ALSO    {* bdd\_setvarnum, bdd\_ithvar, bdd\_nithvar *}
 int bdd_extvarnum(int num)
 {
    int start = bddvarnum;
+   int err;
    
    if (num < 0  ||  num > 0x3FFFFFFF)
       return bdd_error(BDD_RANGE);
 
-   bdd_setvarnum(bddvarnum+num);
+   if ((err=bdd_setvarnum(bddvarnum+num)) < 0)
+      return err;
    return start;
 }
 

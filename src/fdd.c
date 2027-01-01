@@ -116,7 +116,7 @@ DESCR   {* Extends the set of finite domain blocks with the {\tt num}
 
 	   The BDD variables needed to encode the domain are created for the
 	   purpose and do not interfere with the BDD variables already in
-	   use. *}
+	   use. If they cannot be created then no domain is added. *}
 RETURN  {* The index of the first domain or a negative error code. *}
 ALSO    {* fdd\_ithvar, fdd\_equals, fdd\_overlapdomain *}
 */
@@ -162,7 +162,18 @@ int fdd_extdomain(int *dom, int num)
 
    binoffset = firstbddvar;
    if (firstbddvar + extravars > bddvarnum)
-      bdd_setvarnum(firstbddvar + extravars);
+   {
+      int err = bdd_setvarnum(firstbddvar + extravars);
+
+	 /* The BDD variables do not exist, so the new domains are dropped.
+	    fdvarnum and firstbddvar have not been changed yet. */
+      if (err < 0)
+      {
+	 for (n=0 ; n<num ; n++)
+	    Domain_done(&domain[n+fdvarnum]);
+	 return err;
+      }
+   }
 
       /* Set correct variable sequence (interleaved) */
    for (bn=0,more=1 ; more ; bn++)
