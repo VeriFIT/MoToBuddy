@@ -2346,6 +2346,66 @@ static void test_load_frees_unresolved() {
 }
 
 /* ------------------------------------------------------------------------=
+ * bdd_setvarnum when the operators' variable set cannot be allocated (#72)
+ * ---------------------------------------------------------------------= */
+
+#if defined(APITEST_WRAP_ALLOC)
+/* The linker's --wrap sends the library's malloc and calloc calls here. The
+ * next allocation of exactly g_fail_alloc bytes fails, if that is not 0. */
+static size_t g_fail_alloc = 0;
+extern "C" {
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t n, size_t size);
+void *__wrap_malloc(size_t size) {
+    if (g_fail_alloc != 0 && size == g_fail_alloc) {
+        g_fail_alloc = 0;
+        return NULL;
+    }
+    return __real_malloc(size);
+}
+void *__wrap_calloc(size_t n, size_t size) {
+    if (g_fail_alloc != 0 && n * size == g_fail_alloc) {
+        g_fail_alloc = 0;
+        return NULL;
+    }
+    return __real_calloc(n, size);
+}
+}
+#endif
+
+static void test_setvarnum_out_of_memory() {
+    printf("\n== setvarnum out of memory ==\n");
+#if defined(APITEST_WRAP_ALLOC)
+    bdd_init(100000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(5);
+    bdd f = bdd_ithvar(0) & bdd_ithvar(4);
+
+    /* One int per variable: only the variable set of the quantifiers has
+     * this size. */
+    const int vars = 12345;
+    g_fail_alloc = vars * sizeof(int);
+    g_last_error = 0;
+    int res = bdd_setvarnum(vars);
+    EXPECT(g_fail_alloc == 0, "the allocation of the variable set was made to fail");
+    g_fail_alloc = 0;
+    EXPECT(res == BDD_MEMORY && g_last_error == BDD_MEMORY, "setvarnum without memory is BDD_MEMORY");
+    EXPECT(bdd_varnum() == 5 && bdd_satcount(f) == 8.0, "and keeps the old variable count");
+    EXPECT(bdd_exist(f, bdd_ithvar(0)) == bdd_ithvar(4) && bdd_forall(f, bdd_ithvar(4)) == bddfalse,
+           "and the quantifiers still work");
+    g_last_error = 0;
+    EXPECT(bdd_setvarnum(vars) == 0 && g_last_error == 0 && bdd_varnum() == vars, "the same setvarnum succeeds with memory");
+    bdd g = f & bdd_ithvar(vars - 1);
+    EXPECT(bdd_exist(g, bdd_ithvar(vars - 1)) == f && bdd_exist(g, bdd_ithvar(0)) == (bdd_ithvar(4) & bdd_ithvar(vars - 1)),
+           "and the quantifiers work on the new variables");
+    bdd_done();
+#else
+    printf("SKIP: failing one allocation needs the linker's --wrap\n");
+#endif
+}
+
+/* ------------------------------------------------------------------------=
  * Main
  * ---------------------------------------------------------------------= */
 
@@ -2378,6 +2438,7 @@ int main() {
     test_fdd_bad_size();
     test_leaks();
     test_setvarnum_callers();
+    test_setvarnum_out_of_memory();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

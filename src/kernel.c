@@ -352,7 +352,7 @@ ALSO    {* bdd\_ithvar, bdd\_varnum, bdd\_extvarnum *}
 */
 int bdd_setvarnum(int num)
 {
-   int bdv, n;
+   int bdv, n, err;
    int oldbddvarnum = bddvarnum;
 
       /* The node table does not exist yet; building the variable nodes
@@ -415,6 +415,12 @@ int bdd_setvarnum(int num)
       bddrefstackend = bddrefstack + refstack_slots;
    }
 
+      /* Done while the variable count and the nodes are still unchanged,
+         so a failure needs no undoing. The tables above are already
+         larger, which does no harm. */
+   if ((err=bdd_operator_varresize(num)) < 0)
+      return err;
+
    bdd_disable_reorder();
    for(bdv=bddvarnum ; bddvarnum < num; bddvarnum++)
    {
@@ -447,7 +453,6 @@ int bdd_setvarnum(int num)
    bddlevel2var[num] = num;
    
    bdd_pairs_resize(oldbddvarnum, bddvarnum);
-   bdd_operator_varresize();
    
    bdd_enable_reorder();
    

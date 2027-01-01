@@ -298,21 +298,30 @@ void bdd_operator_reset(void)
 
 
 
-void bdd_operator_varresize(void)
+/* Prepares the operators for num variables. bdd_setvarnum calls this before
+   it adds the variables, so that a failure leaves nothing to undo: the old
+   variable set is kept until the new one exists. */
+int bdd_operator_varresize(int num)
 {
+   int *newset;
+
+   if ((newset=NEW(int,num)) == NULL)
+      return bdd_error(BDD_MEMORY);
+
    if (quantvarset != NULL)
       free(quantvarset);
+   quantvarset = newset;
 
-   if ((quantvarset=NEW(int,bddvarnum)) == NULL)
-      bdd_error(BDD_MEMORY);
-
-   memset(quantvarset, 0, sizeof(int)*bddvarnum);
+   memset(quantvarset, 0, sizeof(int)*num);
    quantvarsetID = 0;
 
       /* Satisfying-assignment counts depend on the number of variables
          (the constants sit at level bddvarnum), so counts cached before
-         the change are wrong after it. */
+         the change are wrong after it. Nothing is cached between this
+         call and the change. */
    BddCache_reset(&misccache);
+
+   return 0;
 }
 
 static void mtbdd_operator_noderesize(void)

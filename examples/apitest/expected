@@ -634,4 +634,12 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
-Summary: 567 passed, 0 failed
+== setvarnum out of memory ==
+PASS: the allocation of the variable set was made to fail
+PASS: setvarnum without memory is BDD_MEMORY
+PASS: and keeps the old variable count
+PASS: and the quantifiers still work
+PASS: the same setvarnum succeeds with memory
+PASS: and the quantifiers work on the new variables
+
+Summary: 573 passed, 0 failed
