@@ -1577,8 +1577,11 @@ DESCR   {* Scans a variable set {\tt r} and copies the stored variables into
 	   the address of an integer pointer where the array is stored and
 	   {\tt n} is a pointer to an integer where the number of elements
 	   are stored. It is the users responsibility to make sure the
-	   array is deallocated by a call to {\tt free(v)}. The numbers
-	   returned are guaranteed to be in ascending order. *}
+	   array is deallocated by a call to {\tt free(v)}. The variables
+	   are listed in the order of their levels, from the top of the
+	   current variable order downwards. That is ascending order of
+	   the variable numbers only as long as the variables have not
+	   been reordered. *}
 ALSO    {* bdd\_makeset *}
 RETURN  {* Zero on success, otherwise a negative error code. *}
 */

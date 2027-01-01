@@ -1625,11 +1625,9 @@ static void test_reorder_extras() {
     bdd_setvarorder(order);
     int *sv = NULL, sn = 0;
     bdd_scanset(bdd_ithvar(0) & bdd_ithvar(1) & bdd_ithvar(2), sv, sn);
-    /* bdd_scanset documents ascending order but returns level order (#54),
-     * so only the set itself is checked. */
-    EXPECT(sn == 3 && sv[0] + sv[1] + sv[2] == 3 && sv[0] * sv[1] * sv[2] == 0 &&
-               sv[0] != sv[1] && sv[1] != sv[2] && sv[0] != sv[2],
-           "scanset lists the variables of the set");
+    /* bdd_scanset lists the variables in level order, which is descending
+     * here. */
+    EXPECT(sn == 3 && sv[0] == 2 && sv[1] == 1 && sv[2] == 0, "scanset lists the variables of the set in level order");
     free(sv);
     int b012 = bdd_addvarblock(bdd_ithvar(0) & bdd_ithvar(1) & bdd_ithvar(2), BDD_REORDER_FREE);
     EXPECT(b012 >= 0, "addvarblock with the variables in reverse order");

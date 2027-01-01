@@ -449,7 +449,7 @@ PASS: var2level out of range is BDD_VAR
 PASS: level2var out of range is BDD_VAR
 PASS: swapping a variable with itself is a no-op
 PASS: addvarblock over variables that are not adjacent in the order is BDD_VARBLK
-PASS: scanset lists the variables of the set
+PASS: scanset lists the variables of the set in level order
 PASS: addvarblock with the variables in reverse order
 PASS: addvarblock of the empty set is BDD_VARBLK
 PASS: addvarblock of an invalid BDD is BDD_ILLBDD
