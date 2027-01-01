@@ -298,8 +298,14 @@ PASS: CHARVAL: maketerminal and insertvalue return -1
 PASS: CHARVAL: terminal values read as NULL
 PASS: CHARVAL: hash_gbc puts every value in one bucket
 PASS: delete_terminal in CHARVAL leaves the node alone
-Missing custom compare for type 1.
-XFAIL: apply(true, true) with one registered type reports no error
+PASS: apply(true, true) with one registered type reports no error
+PASS: apply(true, true) with one registered type gives a terminal of that type
+PASS: apply on two constants gives a terminal of type 0, whatever the constants
+PASS: apply_param on two constants gives a terminal of type 0
+PASS: apply_unary on a constant gives a terminal of type 0
+PASS: apply_unary_param on a constant gives a terminal of type 0
+PASS: apply on a terminal and a constant keeps the terminal's type, on either side
+PASS: apply never passes a constant's NULL value to the compare function
 
 == terminals across GC and table growth ==
 PASS: LONGVAL: GC frees dead terminals, live ones stay interned
@@ -367,5 +373,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=252 failed=0 xfailed=3
+passed=260 failed=0 xfailed=2
 All tests passed.

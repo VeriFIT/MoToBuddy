@@ -54,7 +54,9 @@ static void mtbdd_release_temp_value(void *value, mtbdd_terminal_type type)
 /* Turns the value an apply callback returned at a leaf into a terminal.
  * Takes ownership of value. In the CUSTOM domain, a result equal to an
  * operand's value reuses that operand (r < 0 for unary operations) and sets
- * *reused, so the caller returns it without caching, as before: downstream
+ * *reused. A constant operand has no value (valueL or valueR is NULL); it
+ * is never reused, and the compare function is not called for it. On reuse
+ * the caller returns the operand without caching, as before: downstream
  * code (MEDUSA's allocation counters) relies on the callback running again
  * for such results. In the other domains the value is copied into the
  * terminal, so the buffer is freed; there are no compare functions. */
@@ -78,17 +80,33 @@ static BDD mtbdd_leaf_result(void *value, mtbdd_terminal_type type,
       mtbdd_release_temp_value(value, type);
       return bddfalse;
    }
-   if (cmp(value, valueL)) {
+   if (valueL != NULL && cmp(value, valueL)) {
       mtbdd_release_temp_value(value, type);
       *reused = 1;
       return l;
    }
-   if (r >= 0 && cmp(value, valueR)) {
+   if (valueR != NULL && cmp(value, valueR)) {
       mtbdd_release_temp_value(value, type);
       *reused = 1;
       return r;
    }
    return mtbdd_maketerminal(value, type);
+}
+
+/* Type of the terminal built from what an apply callback returned at the
+ * leaves l and r (r < 0 for unary operations). The constants bddfalse and
+ * bddtrue are leaves without a type: their nodes have no type field, and
+ * the callback gets NULL for their value. The result takes the type of the
+ * first operand that is a terminal. If every operand is a constant, there
+ * is no type to take, and the result gets type 0, the first registered
+ * type. */
+static mtbdd_terminal_type mtbdd_leaf_result_type(BDD l, BDD r)
+{
+   if (!ISCONST(l))
+      return bddnodes[l].type;
+   if (r >= 0 && !ISCONST(r))
+      return bddnodes[r].type;
+   return 0;
 }
 
 int mtbdd_init(int initnodesize, int cs) {
@@ -651,10 +669,7 @@ static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
         mtbdd_terminal_type terminalTypeL = mtbdd_get_terminal_type(l);
         mtbdd_terminal_type terminalTypeR = mtbdd_get_terminal_type(r);
 
-        mtbdd_terminal_type decidingTerminalType;
-
-        if (ISCONST(l)) decidingTerminalType = terminalTypeR;
-        else decidingTerminalType = terminalTypeL;
+        mtbdd_terminal_type decidingTerminalType = mtbdd_leaf_result_type(l, r);
 
         if (mtbdd_apply_types_clash(l, r, terminalTypeL, terminalTypeR))
             return bddfalse;   /* not cached; the entry point reports it */
@@ -735,10 +750,7 @@ static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t),
         mtbdd_terminal_type terminalTypeL = mtbdd_get_terminal_type(l);
         mtbdd_terminal_type terminalTypeR = mtbdd_get_terminal_type(r);
 
-        mtbdd_terminal_type decidingTerminalType;
-
-        if (ISCONST(l)) decidingTerminalType = terminalTypeR;
-        else decidingTerminalType = terminalTypeL;
+        mtbdd_terminal_type decidingTerminalType = mtbdd_leaf_result_type(l, r);
 
         if (mtbdd_apply_types_clash(l, r, terminalTypeL, terminalTypeR))
             return bddfalse;   /* not cached; the entry point reports it */
@@ -931,7 +943,7 @@ BDD mtbdd_apply_unary_rec(BDD l, void*(*op)(void*)) {
 
     if (ISMTBDDLEAF(l)) {
         void *terminalValue = mtbdd_getTerminalValue(l);
-        mtbdd_terminal_type terminalType = mtbdd_get_terminal_type(l);
+        mtbdd_terminal_type terminalType = mtbdd_leaf_result_type(l, -1);
         void *resultValue = op(terminalValue);
         int reused;
         res = mtbdd_leaf_result(resultValue, terminalType,
@@ -976,7 +988,7 @@ BDD mtbdd_apply_unary_param_rec(BDD l, void*(*op)(void*, size_t), size_t param) 
 
     if (ISMTBDDLEAF(l)) {
         void *terminalValue = mtbdd_getTerminalValue(l);
-        mtbdd_terminal_type terminalType = mtbdd_get_terminal_type(l);
+        mtbdd_terminal_type terminalType = mtbdd_leaf_result_type(l, -1);
         void *resultValue = op(terminalValue, param);
         int reused;
         res = mtbdd_leaf_result(resultValue, terminalType,

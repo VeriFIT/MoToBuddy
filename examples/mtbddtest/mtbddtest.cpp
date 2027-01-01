@@ -2450,6 +2450,20 @@ static void *op_null(void *l, void *r) {
     return nullptr;
 }
 
+/* Returns a copy of whichever operand is a string. */
+static void *op_keep_str(void *l, void *r) {
+    return dup_str((const char *)(l ? l : r));
+}
+
+static int g_cmp_null_calls = 0;
+static int int_cmp_counting_null(void *a, void *b) {
+    if (a == nullptr || b == nullptr) {
+        ++g_cmp_null_calls;
+        return 0;
+    }
+    return *(int *)a == *(int *)b;
+}
+
 static void test_terminal_edge_cases() {
     printf("\n== terminal registration errors and edge cases ==\n");
     Fixture f = setup_custom(2);
@@ -2632,9 +2646,10 @@ static void test_terminal_edge_cases() {
     bdd_error_hook(bdd_default_errhandler);
     bdd_done();
 
-    /* Two constant operands carry no type; the result type is read from
-     * the constant node's fields (type 1 for bddtrue). With a single
-     * registered type that is not a valid type. */
+    /* A constant operand carries no type (#48). The result takes the type
+     * of the operand that is a terminal, and type 0 when there is none. The
+     * type used to be read from the constant's node (1 for bddtrue), which
+     * was not a valid type here, with a single registered type. */
     {
         mtbdd_init(1000, 1000);
         bdd_setvarnum(1);
@@ -2645,10 +2660,55 @@ static void test_terminal_edge_cases() {
         mtbdd_register_hash_function(only, int_hash);
         g_mtbdd_error = 0;
         BDD one_one = mtbdd_apply(1, 1, op_add);
-        (void)one_one;
-        XFAIL_EXPECT(g_mtbdd_error == 0, "apply(true, true) with one registered type reports no error");
+        EXPECT(g_mtbdd_error == 0, "apply(true, true) with one registered type reports no error");
+        EXPECT(ISTERMINAL(one_one) && leaf_int(one_one) == 0 &&
+                   mtbdd_get_terminal_type(one_one) == only,
+               "apply(true, true) with one registered type gives a terminal of that type");
         bdd_error_hook(bdd_default_errhandler);
         bdd_done();
+    }
+
+    /* With a second type registered as type 1, the result of an operation
+     * on bddtrue used to be stored under that type without an error. */
+    {
+        Fixture g = setup_custom(1);
+        bdd_error_hook(record_mtbdd_error);
+        g_mtbdd_error = 0;
+        BDD zero = bdd_addref(make_int_leaf(g, 0));
+        bool as_int = g.int_type == 0 && g.str_type == 1;
+        as_int = as_int && mtbdd_apply(1, 1, op_add) == zero && mtbdd_apply(0, 1, op_add) == zero &&
+                 mtbdd_apply(1, 0, op_add) == zero && mtbdd_apply(0, 0, op_add) == zero;
+        EXPECT(as_int && g_mtbdd_error == 0,
+               "apply on two constants gives a terminal of type 0, whatever the constants");
+        EXPECT(mtbdd_apply_param(1, 1, op_add_param, 0) == zero && g_mtbdd_error == 0,
+               "apply_param on two constants gives a terminal of type 0");
+        EXPECT(mtbdd_apply_unary(1, op_neg) == zero && mtbdd_apply_unary(0, op_neg) == zero &&
+                   g_mtbdd_error == 0,
+               "apply_unary on a constant gives a terminal of type 0");
+        EXPECT(mtbdd_apply_unary_param(1, op_add_unary_param_hi, 0) == zero && g_mtbdd_error == 0,
+               "apply_unary_param on a constant gives a terminal of type 0");
+
+        /* A terminal operand decides the type, on either side. */
+        BDD s = bdd_addref(mtbdd_maketerminal(dup_str("s"), g.str_type));
+        BDD sl = mtbdd_apply(s, 1, op_keep_str);
+        BDD sr = mtbdd_apply(1, s, op_keep_str);
+        EXPECT(sl == s && sr == s && g_mtbdd_error == 0,
+               "apply on a terminal and a constant keeps the terminal's type, on either side");
+
+        /* The compare function is for values; a constant has none. */
+        unsigned strict = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(strict, int_cmp_counting_null);
+        mtbdd_register_hash_function(strict, int_hash);
+        BDD five = bdd_addref(mtbdd_maketerminal(box_int(5), strict));
+        g_cmp_null_calls = 0;
+        BDD l0 = mtbdd_apply(0, five, op_add);    /* equal to the right operand */
+        BDD r0 = mtbdd_apply(five, 1, op_mul);    /* equal to neither operand */
+        BDD u0 = mtbdd_apply_unary(five, op_neg);
+        EXPECT(l0 == five && ISTERMINAL(r0) && leaf_int(r0) == 0 && leaf_int(u0) == -5 &&
+                   mtbdd_get_terminal_type(r0) == strict && g_cmp_null_calls == 0,
+               "apply never passes a constant's NULL value to the compare function");
+        bdd_error_hook(bdd_default_errhandler);
+        teardown();
     }
 }
 
