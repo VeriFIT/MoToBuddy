@@ -564,6 +564,11 @@ PASS: bvec_val of a non-constant vector is 0
 == load headers ==
 PASS: lines before @, comments and stray lines in the header are skipped
 PASS: %Nodes 0 on a non-constant BDD still loads
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
 PASS: %Name without a value is BDD_FORMAT
 PASS: %Nodes without a value is BDD_FORMAT
 PASS: a bad %Root is BDD_FORMAT
@@ -618,4 +623,4 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
-Summary: 551 passed, 0 failed
+Summary: 556 passed, 0 failed

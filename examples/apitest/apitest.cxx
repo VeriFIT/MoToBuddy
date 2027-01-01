@@ -2023,6 +2023,12 @@ static void test_load_headers() {
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 0\n%Root 7\n%Ordering 0 1 2\n7[2] 1 0\n", r) == 0 &&
                r == bdd_nithvar(2),
            "%Nodes 0 on a non-constant BDD still loads");
+    /* The tag is not used yet, so any of these loads. */
+    for (const char *tag : {"@BDD\n", "@BDD\r\n", "@BDD extra\n", "@OTHER\n", "@\n"}) {
+        std::string file = std::string(tag) + "%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[1] 0 1\n";
+        r = bddfalse;
+        EXPECT(load_text(file.c_str(), r) == 0 && r == bdd_ithvar(1), "a file loads whatever its tag line is");
+    }
     EXPECT(load_text("@BDD\n%Name ", r) == BDD_FORMAT, "%Name without a value is BDD_FORMAT");
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes ", r) == BDD_FORMAT, "%Nodes without a value is BDD_FORMAT");
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root x\n", r) == BDD_FORMAT, "a bad %Root is BDD_FORMAT");

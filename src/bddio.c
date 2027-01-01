@@ -739,7 +739,8 @@ int bdd_load(FILE *ifile, BDD *root)
       {
          started = true;
          typeR   = true;
-         token = strtok(line, " ");
+            /* The tag ends at a space or at the end of the line. */
+         token = strtok(line, " \r\n");
          if(!strcmp(token, "@BDD"))
          {
             type = 1; // TODO add enum/define of types
