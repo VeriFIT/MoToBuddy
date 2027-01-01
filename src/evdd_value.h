@@ -216,6 +216,8 @@ evdd_value_id evdd_value_mul(evdd_value_id a, evdd_value_id b);
 evdd_value_id evdd_value_div(evdd_value_id a, evdd_value_id b);
 evdd_value_id evdd_value_add(evdd_value_id a, evdd_value_id b);
 evdd_value_id evdd_value_sub(evdd_value_id a, evdd_value_id b);
+/** |a|^2 through the type's abs_sq callback; BDD_OP if it has none. */
+evdd_value_id evdd_value_abs_sq(evdd_value_id a);
 int evdd_value_is_zero(evdd_value_id id);
 int evdd_value_is_one(evdd_value_id id);
 /** Multiplicative unit derived as div(w,w); ZERO if w is zero. */
