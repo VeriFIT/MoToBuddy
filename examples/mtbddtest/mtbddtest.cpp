@@ -2455,6 +2455,13 @@ static void *op_keep_str(void *l, void *r) {
     return dup_str((const char *)(l ? l : r));
 }
 
+/* Returns a string that no operand holds. */
+static void *op_new_str(void *l, void *r) {
+    (void)l;
+    (void)r;
+    return dup_str("new");
+}
+
 static int g_cmp_null_calls = 0;
 static int int_cmp_counting_null(void *a, void *b) {
     if (a == nullptr || b == nullptr) {
@@ -2694,6 +2701,13 @@ static void test_terminal_edge_cases() {
         BDD sr = mtbdd_apply(1, s, op_keep_str);
         EXPECT(sl == s && sr == s && g_mtbdd_error == 0,
                "apply on a terminal and a constant keeps the terminal's type, on either side");
+        /* The results above are the operand itself, reused. A new value
+         * shows which type the result terminal gets. */
+        BDD nl = mtbdd_apply(s, 1, op_new_str);
+        BDD nr = mtbdd_apply(1, s, op_new_str);
+        EXPECT(nl == nr && nl != s && ISTERMINAL(nl) && mtbdd_get_terminal_type(nl) == g.str_type &&
+                   g_mtbdd_error == 0,
+               "a new value from a terminal and a constant gets the terminal's type, on either side");
 
         /* The compare function is for values; a constant has none. */
         unsigned strict = mtbdd_new_terminal_type();
@@ -2915,6 +2929,15 @@ static void check_maketerminal_node_limit(domainTypes domain, const char *name) 
                bddnodes[0].refcou == false_before.refcou && bddnodes[0].level == false_before.level;
     };
 
+    /* Every index below mtbddLastValueIndex is either in use or on the
+     * stack of free indices. */
+    auto slots_consistent = [] {
+        int free_slots = 0;
+        for (mtbddIndexStackEl *e = mtbddterminalVals.top; e != NULL; e = e->next)
+            ++free_slots;
+        return mtbddTerminalUsed == mtbddLastValueIndex - free_slots;
+    };
+
     /* Referenced terminals until the table is full. */
     g_mtbdd_error = 0;
     g_freefun_calls = 0;
@@ -2930,15 +2953,33 @@ static void check_maketerminal_node_limit(domainTypes domain, const char *name) 
     snprintf(msg, sizeof msg, "%s: the false constant is untouched", name);
     EXPECT(false_intact(), msg);
     snprintf(msg, sizeof msg, "%s: the value-table slot is given back", name);
-    EXPECT(mtbddTerminalUsed == used && g_freefun_calls == (domain == CUSTOM ? 1 : 0), msg);
+    EXPECT(mtbddTerminalUsed == used && slots_consistent() &&
+               g_freefun_calls == (domain == CUSTOM ? 1 : 0),
+           msg);
 
     /* With the error still set, bdd_makenode returns 0 without reporting. */
     g_mtbdd_error = 0;
     t = make(i);
     snprintf(msg, sizeof msg, "%s: the same holds while the kernel's error flag is set", name);
     EXPECT(t == 0 && g_mtbdd_error == 0 && false_intact() && mtbddTerminalUsed == used &&
-               g_freefun_calls == (domain == CUSTOM ? 2 : 0),
+               slots_consistent() && g_freefun_calls == (domain == CUSTOM ? 2 : 0),
            msg);
+
+#ifdef MTBDDTEST_WRAP_ALLOC
+    /* Giving the slot back needs an allocation for the stack of free
+     * indices. If that fails, the slot stays counted as used. */
+    {
+        long lv = 2000;
+        double dv = 2000.5;
+        void *v = domain == LONGVAL ? (void *)&lv : domain == DOUBLEVAL ? (void *)&dv : box_int(2000);
+        fail_next_alloc();
+        t = mtbdd_maketerminal(v, type);
+        EXPECT_QUIET(alloc_failure_reported() && t == 0 && false_intact(),
+                     "a failed push while giving the slot back reports BDD_MEMORY");
+        EXPECT_QUIET(mtbddTerminalUsed == used + 1 && slots_consistent(),
+                     "a slot that could not be given back stays counted as used");
+    }
+#endif
 
     bdd_error_hook(bdd_default_errhandler);
     bdd_done();

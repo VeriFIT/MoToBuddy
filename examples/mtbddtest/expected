@@ -305,6 +305,7 @@ PASS: apply_param on two constants gives a terminal of type 0
 PASS: apply_unary on a constant gives a terminal of type 0
 PASS: apply_unary_param on a constant gives a terminal of type 0
 PASS: apply on a terminal and a constant keeps the terminal's type, on either side
+PASS: a new value from a terminal and a constant gets the terminal's type, on either side
 PASS: apply never passes a constant's NULL value to the compare function
 
 == terminals across GC and table growth ==
@@ -373,5 +374,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=260 failed=0 xfailed=2
+passed=261 failed=0 xfailed=2
 All tests passed.
