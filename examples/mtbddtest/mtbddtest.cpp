@@ -983,6 +983,29 @@ static void test_guarded_variants() {
     EXPECT(strstr(buf, "digraph") != nullptr && strstr(buf, "\"3\"") != nullptr,
            "mtbdd dot output contains leaf values");
 
+    /* A type without a to-string function (#63): the error is reported, the
+     * terminal gets a placeholder label, and the marks are cleared. The
+     * NULL function used to be called. */
+    BDD unprintable = mtbdd_maketerminal(strdup("s"), f.str_type);
+    BDD mixed = bdd_addref(bdd_makenode(0, LOW(LOW(left)), unprintable));
+    bdd_error_hook(record_mtbdd_error);
+    g_mtbdd_error = 0;
+    tmp = tmpfile();
+    buddy_mtbdd_fprintdot(tmp, mixed);
+    rewind(tmp);
+    n = fread(buf, 1, sizeof buf - 1, tmp);
+    buf[n] = 0;
+    fclose(tmp);
+    bdd_error_hook(bdd_default_errhandler);
+    EXPECT(g_mtbdd_error == BDD_OP,
+           "mtbdd dot output reports BDD_OP for a type without a to-string function");
+    EXPECT(strstr(buf, "[label=\"?\", style=filled,shape=box];") != nullptr &&
+               strstr(buf, "\"1\"") != nullptr && n >= 2 && strcmp(buf + n - 2, "}\n") == 0,
+           "mtbdd dot output stays well formed, with a placeholder for that terminal");
+    EXPECT(!MARKED(mixed) && !MARKED(unprintable) && !MARKED(LOW(mixed)),
+           "mtbdd dot output leaves no node marked after the error");
+    bdd_delref(mixed);
+
     g_guard_fixture = nullptr;
     teardown();
 }
@@ -2427,6 +2450,27 @@ static void *op_null(void *l, void *r) {
     return nullptr;
 }
 
+/* Returns a copy of whichever operand is a string. */
+static void *op_keep_str(void *l, void *r) {
+    return dup_str((const char *)(l ? l : r));
+}
+
+/* Returns a string that no operand holds. */
+static void *op_new_str(void *l, void *r) {
+    (void)l;
+    (void)r;
+    return dup_str("new");
+}
+
+static int g_cmp_null_calls = 0;
+static int int_cmp_counting_null(void *a, void *b) {
+    if (a == nullptr || b == nullptr) {
+        ++g_cmp_null_calls;
+        return 0;
+    }
+    return *(int *)a == *(int *)b;
+}
+
 static void test_terminal_edge_cases() {
     printf("\n== terminal registration errors and edge cases ==\n");
     Fixture f = setup_custom(2);
@@ -2609,9 +2653,10 @@ static void test_terminal_edge_cases() {
     bdd_error_hook(bdd_default_errhandler);
     bdd_done();
 
-    /* Two constant operands carry no type; the result type is read from
-     * the constant node's fields (type 1 for bddtrue). With a single
-     * registered type that is not a valid type. */
+    /* A constant operand carries no type (#48). The result takes the type
+     * of the operand that is a terminal, and type 0 when there is none. The
+     * type used to be read from the constant's node (1 for bddtrue), which
+     * was not a valid type here, with a single registered type. */
     {
         mtbdd_init(1000, 1000);
         bdd_setvarnum(1);
@@ -2622,11 +2667,329 @@ static void test_terminal_edge_cases() {
         mtbdd_register_hash_function(only, int_hash);
         g_mtbdd_error = 0;
         BDD one_one = mtbdd_apply(1, 1, op_add);
-        (void)one_one;
-        XFAIL_EXPECT(g_mtbdd_error == 0, "apply(true, true) with one registered type reports no error");
+        EXPECT(g_mtbdd_error == 0, "apply(true, true) with one registered type reports no error");
+        EXPECT(ISTERMINAL(one_one) && leaf_int(one_one) == 0 &&
+                   mtbdd_get_terminal_type(one_one) == only,
+               "apply(true, true) with one registered type gives a terminal of that type");
         bdd_error_hook(bdd_default_errhandler);
         bdd_done();
     }
+
+    /* With a second type registered as type 1, the result of an operation
+     * on bddtrue used to be stored under that type without an error. */
+    {
+        Fixture g = setup_custom(1);
+        bdd_error_hook(record_mtbdd_error);
+        g_mtbdd_error = 0;
+        BDD zero = bdd_addref(make_int_leaf(g, 0));
+        bool as_int = g.int_type == 0 && g.str_type == 1;
+        as_int = as_int && mtbdd_apply(1, 1, op_add) == zero && mtbdd_apply(0, 1, op_add) == zero &&
+                 mtbdd_apply(1, 0, op_add) == zero && mtbdd_apply(0, 0, op_add) == zero;
+        EXPECT(as_int && g_mtbdd_error == 0,
+               "apply on two constants gives a terminal of type 0, whatever the constants");
+        EXPECT(mtbdd_apply_param(1, 1, op_add_param, 0) == zero && g_mtbdd_error == 0,
+               "apply_param on two constants gives a terminal of type 0");
+        EXPECT(mtbdd_apply_unary(1, op_neg) == zero && mtbdd_apply_unary(0, op_neg) == zero &&
+                   g_mtbdd_error == 0,
+               "apply_unary on a constant gives a terminal of type 0");
+        EXPECT(mtbdd_apply_unary_param(1, op_add_unary_param_hi, 0) == zero && g_mtbdd_error == 0,
+               "apply_unary_param on a constant gives a terminal of type 0");
+
+        /* A terminal operand decides the type, on either side. */
+        BDD s = bdd_addref(mtbdd_maketerminal(dup_str("s"), g.str_type));
+        BDD sl = mtbdd_apply(s, 1, op_keep_str);
+        BDD sr = mtbdd_apply(1, s, op_keep_str);
+        EXPECT(sl == s && sr == s && g_mtbdd_error == 0,
+               "apply on a terminal and a constant keeps the terminal's type, on either side");
+        /* The results above are the operand itself, reused. A new value
+         * shows which type the result terminal gets. */
+        BDD nl = mtbdd_apply(s, 1, op_new_str);
+        BDD nr = mtbdd_apply(1, s, op_new_str);
+        EXPECT(nl == nr && nl != s && ISTERMINAL(nl) && mtbdd_get_terminal_type(nl) == g.str_type &&
+                   g_mtbdd_error == 0,
+               "a new value from a terminal and a constant gets the terminal's type, on either side");
+
+        /* The compare function is for values; a constant has none. */
+        unsigned strict = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(strict, int_cmp_counting_null);
+        mtbdd_register_hash_function(strict, int_hash);
+        BDD five = bdd_addref(mtbdd_maketerminal(box_int(5), strict));
+        g_cmp_null_calls = 0;
+        BDD l0 = mtbdd_apply(0, five, op_add);    /* equal to the right operand */
+        BDD r0 = mtbdd_apply(five, 1, op_mul);    /* equal to neither operand */
+        BDD u0 = mtbdd_apply_unary(five, op_neg);
+        EXPECT(l0 == five && ISTERMINAL(r0) && leaf_int(r0) == 0 && leaf_int(u0) == -5 &&
+                   mtbdd_get_terminal_type(r0) == strict && g_cmp_null_calls == 0,
+               "apply never passes a constant's NULL value to the compare function");
+        bdd_error_hook(bdd_default_errhandler);
+        teardown();
+    }
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: failed allocations of the value table and its index stack (#64)
+ * ---------------------------------------------------------------------= */
+
+#ifdef MTBDDTEST_WRAP_ALLOC
+/* The build links with --wrap=malloc,--wrap=calloc,--wrap=realloc, so the
+ * library's allocations come through here. While g_fail_alloc is set, the
+ * next one fails and clears it. */
+static int g_fail_alloc = 0;
+extern "C" {
+void *__real_malloc(size_t);
+void *__real_calloc(size_t, size_t);
+void *__real_realloc(void *, size_t);
+void *__wrap_malloc(size_t n) {
+    if (g_fail_alloc) { g_fail_alloc = 0; return nullptr; }
+    return __real_malloc(n);
+}
+void *__wrap_calloc(size_t k, size_t n) {
+    if (g_fail_alloc) { g_fail_alloc = 0; return nullptr; }
+    return __real_calloc(k, n);
+}
+void *__wrap_realloc(void *p, size_t n) {
+    if (g_fail_alloc) { g_fail_alloc = 0; return nullptr; }
+    return __real_realloc(p, n);
+}
+}
+
+/* Like EXPECT, but silent on success: these checks run only where the
+ * allocator can be wrapped, and the expected output is the same everywhere. */
+#define EXPECT_QUIET(cond, msg)                                                \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            printf("FAIL: %s: %s\n", name, msg);                               \
+            ++g_failed;                                                        \
+        }                                                                      \
+    } while (0)
+
+/* Makes the next allocation fail. */
+static void fail_next_alloc() {
+    g_mtbdd_error = 0;
+    g_fail_alloc = 1;
+}
+
+/* True if that allocation was requested and BDD_MEMORY was reported. */
+static bool alloc_failure_reported() {
+    bool requested = g_fail_alloc == 0;
+    g_fail_alloc = 0;
+    return requested && g_mtbdd_error == BDD_MEMORY;
+}
+
+static void check_value_table_oom(domainTypes domain, const char *name) {
+    const int N = INITIAL_TERMINAL_SIZE;
+    mtbdd_init(3 * N, 1000);
+    bdd_setvarnum(1);
+    SETDOMAIN(domain);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_mtbdd_error);
+    unsigned type = 0;
+    if (domain == CUSTOM) {
+        type = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(type, int_cmp);
+        mtbdd_register_hash_function(type, int_hash);
+        mtbdd_register_free_function(type, int_freefun_internals_only);
+    }
+    g_freefun_calls = 0;
+    /* In the CUSTOM domain a failed maketerminal releases the value. */
+    const int per_release = domain == CUSTOM ? 1 : 0;
+    /* With fail, the first allocation inside maketerminal fails. */
+    auto make = [&](int i, bool fail = false) -> BDD {
+        long lv = 1000 + i;
+        double dv = 0.5 + i;
+        void *v = domain == LONGVAL ? (void *)&lv : domain == DOUBLEVAL ? (void *)&dv : box_int(i);
+        if (fail)
+            fail_next_alloc();
+        return mtbdd_maketerminal(v, type);
+    };
+    auto holds = [&](BDD t, int i) -> bool {
+        if (!ISTERMINAL(t) || bddnodes[t].index >= (unsigned)mtbddmaxTerminalSize)
+            return false;
+        void *v = mtbdd_getTerminalValue(t);
+        switch (domain) {
+        case LONGVAL: return *(long *)v == 1000 + i;
+        case DOUBLEVAL: return *(double *)v == 0.5 + i;
+        default: return *(int *)v == i;
+        }
+    };
+    std::vector<BDD> t(N + 1, 0);
+
+    /* The first allocation of the table fails: no terminal, no table. */
+    BDD r = make(0, true);
+    bool reported = alloc_failure_reported();
+    EXPECT_QUIET(reported, "a failed first table allocation reports BDD_MEMORY");
+    EXPECT_QUIET(r == 0 && mtbddTerminalUsed == 0 && mtbddmaxTerminalSize == 0,
+                 "maketerminal returns bddfalse and stores nothing");
+    EXPECT_QUIET(g_freefun_calls == per_release, "the value is released once");
+
+    /* The same call succeeds once memory is available. */
+    t[0] = bdd_addref(make(0));
+    EXPECT_QUIET(holds(t[0], 0) && mtbddmaxTerminalSize == N,
+                 "maketerminal works after the failed allocation");
+
+    /* Fill the table, then free one slot while the index stack cannot grow.
+     * The slot is lost, and it must stay counted: the next new index is N,
+     * which only fits after the table has grown. */
+    for (int i = 1; i < N; ++i)
+        t[i] = bdd_addref(make(i));
+    EXPECT_QUIET(mtbddTerminalUsed == N && mtbddmaxTerminalSize == N, "the table is full");
+    bdd_delref(t[5]);
+    fail_next_alloc();
+    bdd_gbc();
+    reported = alloc_failure_reported();
+    EXPECT_QUIET(reported, "a failed index stack push reports BDD_MEMORY");
+    EXPECT_QUIET(mtbddTerminalUsed == N && mtbddterminalVals.top == nullptr,
+                 "the slot that was not pushed stays counted as used");
+    EXPECT_QUIET(g_freefun_calls == 2 * per_release, "the collected value is released");
+
+    /* Growing the table fails: the old table and its values stay. */
+    r = make(N, true);
+    reported = alloc_failure_reported();
+    EXPECT_QUIET(reported, "a failed table growth reports BDD_MEMORY");
+    EXPECT_QUIET(r == 0 && mtbddTerminalUsed == N && mtbddmaxTerminalSize == N,
+                 "maketerminal returns bddfalse and keeps the table size");
+    EXPECT_QUIET(g_freefun_calls == 3 * per_release, "the value is released once");
+    EXPECT_QUIET(holds(t[0], 0) && holds(t[N - 1], N - 1),
+                 "the old table is still readable after the failed growth");
+
+    /* The next call grows the table and stores the value inside it. */
+    t[N] = bdd_addref(make(N));
+    bool all = holds(t[N], N) && mtbddmaxTerminalSize == 2 * N;
+    for (int i = 0; i < N; ++i)
+        all = all && (i == 5 || holds(t[i], i));
+    EXPECT_QUIET(all, "the table grows on the next call and keeps every value");
+
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+}
+#endif
+
+static void test_value_table_out_of_memory() {
+    printf("\n== value table when an allocation fails ==\n");
+#ifdef MTBDDTEST_WRAP_ALLOC
+    const int failed_before = g_failed;
+    check_value_table_oom(LONGVAL, "LONGVAL");
+    check_value_table_oom(DOUBLEVAL, "DOUBLEVAL");
+    check_value_table_oom(CUSTOM, "CUSTOM");
+
+    /* A push that fails on its own leaves the stack as it was. */
+    mtbdd_init(1000, 1000);
+    bdd_error_hook(record_mtbdd_error);
+    mtbddValues vals;
+    vals.top = nullptr;
+    const char *name = "index stack";
+    fail_next_alloc();
+    int rc = mtbdd_IndexStackPush(&vals, 7);
+    EXPECT_QUIET(alloc_failure_reported() && rc == -1 && vals.top == nullptr,
+                 "a failed push returns -1 and pushes nothing");
+    EXPECT_QUIET(mtbdd_IndexStackPush(&vals, 7) == 0 && mtbdd_IndexStackPop(&vals) == 7,
+                 "a later push succeeds");
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+    /* One line whether or not the checks ran; the failures are listed above. */
+    EXPECT(g_failed == failed_before,
+           "maketerminal survives failed value-table and index-stack allocations");
+#else
+    fprintf(stderr, "SKIP: value-table allocation failures (needs a linker with --wrap)\n");
+    EXPECT(true, "maketerminal survives failed value-table and index-stack allocations");
+#endif
+}
+
+/* ------------------------------------------------------------------------=
+ * Tests: maketerminal when no node is left (#75)
+ * ---------------------------------------------------------------------= */
+
+/* bdd_makenode returns 0 at the node limit. The terminal's fields used to
+ * be written into node 0, the false constant, and the value-table slot
+ * stayed taken. */
+static void check_maketerminal_node_limit(domainTypes domain, const char *name) {
+    mtbdd_init(100, 100);
+    SETDOMAIN(domain);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_mtbdd_error);
+    bdd_setvarnum(2);
+    unsigned type = 0;
+    if (domain == CUSTOM) {
+        mtbdd_new_terminal_type();   /* so that the type below is not 0 */
+        type = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(type, int_cmp);
+        mtbdd_register_hash_function(type, int_hash);
+        mtbdd_register_free_function(type, int_freefun_internals_only);
+    }
+    auto make = [&](int i) -> BDD {
+        long lv = 1000 + i;
+        double dv = 0.5 + i;
+        void *v = domain == LONGVAL ? (void *)&lv : domain == DOUBLEVAL ? (void *)&dv : box_int(i);
+        return mtbdd_maketerminal(v, type);
+    };
+    bdd_setmaxnodenum(bdd_getallocnum() + 1);   /* the node table cannot grow */
+    const BddNode false_before = bddnodes[0];
+    auto false_intact = [&] {
+        return bddnodes[0].low == false_before.low && bddnodes[0].high == false_before.high &&
+               bddnodes[0].refcou == false_before.refcou && bddnodes[0].level == false_before.level;
+    };
+
+    /* Every index below mtbddLastValueIndex is either in use or on the
+     * stack of free indices. */
+    auto slots_consistent = [] {
+        int free_slots = 0;
+        for (mtbddIndexStackEl *e = mtbddterminalVals.top; e != NULL; e = e->next)
+            ++free_slots;
+        return mtbddTerminalUsed == mtbddLastValueIndex - free_slots;
+    };
+
+    /* Referenced terminals until the table is full. */
+    g_mtbdd_error = 0;
+    g_freefun_calls = 0;
+    int used = 0, i = 0;
+    BDD t = -1;
+    for (; i < 300 && g_mtbdd_error == 0; ++i) {
+        used = mtbddTerminalUsed;
+        t = bdd_addref(make(i));
+    }
+    char msg[160];
+    snprintf(msg, sizeof msg, "%s: maketerminal at the node limit reports BDD_NODENUM and returns false", name);
+    EXPECT(g_mtbdd_error == BDD_NODENUM && t == 0, msg);
+    snprintf(msg, sizeof msg, "%s: the false constant is untouched", name);
+    EXPECT(false_intact(), msg);
+    snprintf(msg, sizeof msg, "%s: the value-table slot is given back", name);
+    EXPECT(mtbddTerminalUsed == used && slots_consistent() &&
+               g_freefun_calls == (domain == CUSTOM ? 1 : 0),
+           msg);
+
+    /* With the error still set, bdd_makenode returns 0 without reporting. */
+    g_mtbdd_error = 0;
+    t = make(i);
+    snprintf(msg, sizeof msg, "%s: the same holds while the kernel's error flag is set", name);
+    EXPECT(t == 0 && g_mtbdd_error == 0 && false_intact() && mtbddTerminalUsed == used &&
+               slots_consistent() && g_freefun_calls == (domain == CUSTOM ? 2 : 0),
+           msg);
+
+#ifdef MTBDDTEST_WRAP_ALLOC
+    /* Giving the slot back needs an allocation for the stack of free
+     * indices. If that fails, the slot stays counted as used. */
+    {
+        long lv = 2000;
+        double dv = 2000.5;
+        void *v = domain == LONGVAL ? (void *)&lv : domain == DOUBLEVAL ? (void *)&dv : box_int(2000);
+        fail_next_alloc();
+        t = mtbdd_maketerminal(v, type);
+        EXPECT_QUIET(alloc_failure_reported() && t == 0 && false_intact(),
+                     "a failed push while giving the slot back reports BDD_MEMORY");
+        EXPECT_QUIET(mtbddTerminalUsed == used + 1 && slots_consistent(),
+                     "a slot that could not be given back stays counted as used");
+    }
+#endif
+
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+}
+
+static void test_maketerminal_node_limit() {
+    printf("\n== maketerminal at the node limit ==\n");
+    check_maketerminal_node_limit(LONGVAL, "LONGVAL");
+    check_maketerminal_node_limit(DOUBLEVAL, "DOUBLEVAL");
+    check_maketerminal_node_limit(CUSTOM, "CUSTOM");
 }
 
 /* ------------------------------------------------------------------------=
@@ -3087,6 +3450,8 @@ int main() {
     test_all_domains();
     test_terminal_edge_cases();
     test_terminal_gc_and_growth();
+    test_value_table_out_of_memory();
+    test_maketerminal_node_limit();
     test_setvarnum_failure_keeps_terminals();
     test_guarded_invalid_flags();
     test_ite_level_orders();

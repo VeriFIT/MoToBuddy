@@ -426,16 +426,20 @@ void buddy_mtbdd_fprintdot_rec(FILE* ofile, BDD r) {
          void *terminal_val = mtbdd_getTerminalValue(r);
          // if buffer is too small, user function should reallocate it and free the original
          size_t buff_size = 128;
-         char *buff = (char*)malloc(buff_size);
          mtbdd_terminal_to_str_function_t toStrFun = CUSTOMTOSTR(type);
          if (toStrFun == NULL) {
             printf("Missing custom to-string function for terminal type %d.\n", type);
             bdd_error(BDD_OP);
+            /* If the error handler returns, the terminal gets a placeholder
+             * label, so the output stays well formed. */
+            fprintf(ofile, "?");
+         } else {
+            char *buff = (char*)malloc(buff_size);
+            buff = toStrFun(terminal_val, buff, buff_size);
+            fprintf(ofile, "%s", buff);
+            free(buff);
          }
-         buff = toStrFun(terminal_val, buff, buff_size);
-         fprintf(ofile, "%s", buff);
          fprintf(ofile, "\", style=filled,shape=box];\n");
-         free(buff);
          SETMARK(r);
    } else {
          if (filehandler)

@@ -54,7 +54,9 @@ static void mtbdd_release_temp_value(void *value, mtbdd_terminal_type type)
 /* Turns the value an apply callback returned at a leaf into a terminal.
  * Takes ownership of value. In the CUSTOM domain, a result equal to an
  * operand's value reuses that operand (r < 0 for unary operations) and sets
- * *reused, so the caller returns it without caching, as before: downstream
+ * *reused. A constant operand has no value (valueL or valueR is NULL); it
+ * is never reused, and the compare function is not called for it. On reuse
+ * the caller returns the operand without caching, as before: downstream
  * code (MEDUSA's allocation counters) relies on the callback running again
  * for such results. In the other domains the value is copied into the
  * terminal, so the buffer is freed; there are no compare functions. */
@@ -78,17 +80,33 @@ static BDD mtbdd_leaf_result(void *value, mtbdd_terminal_type type,
       mtbdd_release_temp_value(value, type);
       return bddfalse;
    }
-   if (cmp(value, valueL)) {
+   if (valueL != NULL && cmp(value, valueL)) {
       mtbdd_release_temp_value(value, type);
       *reused = 1;
       return l;
    }
-   if (r >= 0 && cmp(value, valueR)) {
+   if (valueR != NULL && cmp(value, valueR)) {
       mtbdd_release_temp_value(value, type);
       *reused = 1;
       return r;
    }
    return mtbdd_maketerminal(value, type);
+}
+
+/* Type of the terminal built from what an apply callback returned at the
+ * leaves l and r (r < 0 for unary operations). The constants bddfalse and
+ * bddtrue are leaves without a type: their nodes have no type field, and
+ * the callback gets NULL for their value. The result takes the type of the
+ * first operand that is a terminal. If every operand is a constant, there
+ * is no type to take, and the result gets type 0, the first registered
+ * type. */
+static mtbdd_terminal_type mtbdd_leaf_result_type(BDD l, BDD r)
+{
+   if (!ISCONST(l))
+      return bddnodes[l].type;
+   if (r >= 0 && !ISCONST(r))
+      return bddnodes[r].type;
+   return 0;
 }
 
 int mtbdd_init(int initnodesize, int cs) {
@@ -104,6 +122,18 @@ int mtbdd_init(int initnodesize, int cs) {
    return err;
 }
 
+
+/* Takes back the value-table slot that mtbdd_insertvalue assigned, for a
+ * terminal whose node could not be created. A CUSTOM value is released. */
+static void mtbdd_removevalue(int index, mtbdd_terminal_type type)
+{
+   if (domaintype == CUSTOM) {
+      mtbdd_release_temp_value(mtbddterminalVals.customPointers[index], type);
+      mtbddterminalVals.customPointers[index] = NULL;
+   }
+   if (mtbdd_IndexStackPush(&mtbddterminalVals, index) == 0)
+      mtbddTerminalUsed--;   /* see mtbdd_delete_terminal */
+}
 
 #ifndef NDEBUG
 /* A new CUSTOM terminal must compare equal to itself, and a hash callback
@@ -143,6 +173,12 @@ static void mtbdd_check_new_terminal(void *value, mtbdd_terminal_type type,
  *          terminal nodes mapping to one list of synonyms.
  * 
  * @return ID of the created terminal node, or one of already existing and found.
+ *         bddfalse after a reported error (no compare function for a CUSTOM
+ *         type, BDD_MEMORY for the value table, no node left for the
+ *         terminal) and for a NULL value; -1 in
+ *         a domain without terminal support. No node is created in these
+ *         cases. In the CUSTOM domain the value is then released, as it is
+ *         for a duplicate.
  */
 int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
    if(value == NULL) {return 0;}
@@ -164,7 +200,14 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
 
          {
             int valIndex = mtbdd_insertvalue(value);
+            if (valIndex < 0) {return bddfalse;} /* BDD_MEMORY, already reported */
             foundTerminal = bdd_makenode(MAXLEVEL, lowLong, highLong); // create new node
+            if (foundTerminal < 2) {
+               /* No node: bdd_makenode reported BDD_NODENUM, or an earlier
+                * error is still set. Node 0 is the false constant. */
+               mtbdd_removevalue(valIndex, type);
+               return bddfalse;
+            }
             node = &bddnodes[foundTerminal];
             /* Must use the slot from insertvalue — IndexStack may recycle holes,
              * so mtbddTerminalUsed-1 is not the assigned index after GC. */
@@ -189,7 +232,12 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
 
          {
             int valIndex = mtbdd_insertvalue(value);
+            if (valIndex < 0) {return bddfalse;} /* BDD_MEMORY, already reported */
             foundTerminal = bdd_makenode(MAXLEVEL, lowDouble, highDouble); // create new node
+            if (foundTerminal < 2) {   /* see LONGVAL above */
+               mtbdd_removevalue(valIndex, type);
+               return bddfalse;
+            }
             node = &bddnodes[foundTerminal];
             HIGHp(node) = valIndex;
             TERMINALTYPEp(node) = type;   /* see LONGVAL above */
@@ -214,7 +262,16 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
 
          {
             int valIndex = mtbdd_insertvalue(value);
+            if (valIndex < 0) {
+               /* BDD_MEMORY, already reported. The value was not stored. */
+               mtbdd_release_temp_value(value, type);
+               return bddfalse;
+            }
             foundTerminal = bdd_makenode(MAXLEVEL, custom, 42);
+            if (foundTerminal < 2) {   /* see LONGVAL above */
+               mtbdd_removevalue(valIndex, type);
+               return bddfalse;
+            }
             node = &bddnodes[foundTerminal];
             HIGHp(node) = valIndex;
          }
@@ -233,7 +290,9 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
  * @brief Inserts value into table of values for terminal nodes.
  *
  * @param value Pointer to the value to store.
- * @return Assigned table index, or -1 on failure.
+ * @return Assigned table index, or -1 on failure. After a failed allocation
+ *         (BDD_MEMORY) the table and its counters are unchanged, so a later
+ *         call can try again.
  */
 int mtbdd_insertvalue(void *value){
 
@@ -251,6 +310,7 @@ int mtbdd_insertvalue(void *value){
             mtbddterminalVals.doubleValues = malloc(INITIAL_TERMINAL_SIZE*sizeof(double));
             if(mtbddterminalVals.doubleValues == NULL){
                bdd_error(BDD_MEMORY);
+               return -1;
             }
             mtbddmaxTerminalSize = INITIAL_TERMINAL_SIZE;
          }
@@ -258,6 +318,7 @@ int mtbdd_insertvalue(void *value){
             double* newPtr = realloc(mtbddterminalVals.doubleValues, mtbddmaxTerminalSize * 2 * sizeof(double));
             if (newPtr == NULL) {
                bdd_error(BDD_MEMORY); 
+               return -1;   /* the old table stays valid */
             }
             mtbddterminalVals.doubleValues = newPtr; 
             mtbddmaxTerminalSize *= 2; 
@@ -276,6 +337,7 @@ int mtbdd_insertvalue(void *value){
             mtbddterminalVals.longValues = malloc(INITIAL_TERMINAL_SIZE*sizeof(long));
             if(mtbddterminalVals.longValues == NULL){
                bdd_error(BDD_MEMORY);
+               return -1;
             }
             mtbddmaxTerminalSize = INITIAL_TERMINAL_SIZE;
          }
@@ -283,6 +345,7 @@ int mtbdd_insertvalue(void *value){
             long* newPtr = realloc(mtbddterminalVals.longValues, mtbddmaxTerminalSize * 2 * sizeof(long));
             if (newPtr == NULL) {
                bdd_error(BDD_MEMORY); 
+               return -1;   /* the old table stays valid */
             }
             mtbddterminalVals.longValues = newPtr; 
             mtbddmaxTerminalSize *= 2; 
@@ -299,6 +362,7 @@ int mtbdd_insertvalue(void *value){
             mtbddterminalVals.customPointers = calloc(INITIAL_TERMINAL_SIZE,sizeof(void*));
             if(mtbddterminalVals.customPointers == NULL){
                bdd_error(BDD_MEMORY);
+               return -1;
             }
             mtbddmaxTerminalSize = INITIAL_TERMINAL_SIZE;
          }
@@ -605,10 +669,7 @@ static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
         mtbdd_terminal_type terminalTypeL = mtbdd_get_terminal_type(l);
         mtbdd_terminal_type terminalTypeR = mtbdd_get_terminal_type(r);
 
-        mtbdd_terminal_type decidingTerminalType;
-
-        if (ISCONST(l)) decidingTerminalType = terminalTypeR;
-        else decidingTerminalType = terminalTypeL;
+        mtbdd_terminal_type decidingTerminalType = mtbdd_leaf_result_type(l, r);
 
         if (mtbdd_apply_types_clash(l, r, terminalTypeL, terminalTypeR))
             return bddfalse;   /* not cached; the entry point reports it */
@@ -689,10 +750,7 @@ static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t),
         mtbdd_terminal_type terminalTypeL = mtbdd_get_terminal_type(l);
         mtbdd_terminal_type terminalTypeR = mtbdd_get_terminal_type(r);
 
-        mtbdd_terminal_type decidingTerminalType;
-
-        if (ISCONST(l)) decidingTerminalType = terminalTypeR;
-        else decidingTerminalType = terminalTypeL;
+        mtbdd_terminal_type decidingTerminalType = mtbdd_leaf_result_type(l, r);
 
         if (mtbdd_apply_types_clash(l, r, terminalTypeL, terminalTypeR))
             return bddfalse;   /* not cached; the entry point reports it */
@@ -885,7 +943,7 @@ BDD mtbdd_apply_unary_rec(BDD l, void*(*op)(void*)) {
 
     if (ISMTBDDLEAF(l)) {
         void *terminalValue = mtbdd_getTerminalValue(l);
-        mtbdd_terminal_type terminalType = mtbdd_get_terminal_type(l);
+        mtbdd_terminal_type terminalType = mtbdd_leaf_result_type(l, -1);
         void *resultValue = op(terminalValue);
         int reused;
         res = mtbdd_leaf_result(resultValue, terminalType,
@@ -930,7 +988,7 @@ BDD mtbdd_apply_unary_param_rec(BDD l, void*(*op)(void*, size_t), size_t param) 
 
     if (ISMTBDDLEAF(l)) {
         void *terminalValue = mtbdd_getTerminalValue(l);
-        mtbdd_terminal_type terminalType = mtbdd_get_terminal_type(l);
+        mtbdd_terminal_type terminalType = mtbdd_leaf_result_type(l, -1);
         void *resultValue = op(terminalValue, param);
         int reused;
         res = mtbdd_leaf_result(resultValue, terminalType,
@@ -960,8 +1018,10 @@ void mtbdd_delete_terminal(BddNode *terminal){
       case DOUBLEVAL:
          if (terminal->index >= (unsigned)mtbddmaxTerminalSize)
             return;
-         mtbdd_IndexStackPush(&mtbddterminalVals,terminal->index);
-         mtbddTerminalUsed--;
+         /* A slot that could not be put on the stack stays counted as
+          * used, so the table still grows before a new index runs past it. */
+         if (mtbdd_IndexStackPush(&mtbddterminalVals,terminal->index) == 0)
+            mtbddTerminalUsed--;
          return;
 
       case CUSTOM: {
@@ -979,8 +1039,8 @@ void mtbdd_delete_terminal(BddNode *terminal){
             freeterminal(ptr);
          free(ptr);
          mtbddterminalVals.customPointers[terminal->index] = NULL;
-         mtbdd_IndexStackPush(&mtbddterminalVals,terminal->index);
-         mtbddTerminalUsed--;
+         if (mtbdd_IndexStackPush(&mtbddterminalVals,terminal->index) == 0)
+            mtbddTerminalUsed--;   /* see LONGVAL above */
          return;
       }
 
@@ -1170,13 +1230,20 @@ static BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
 
 /* INDEXSTACK */
 
-void mtbdd_IndexStackPush(mtbddValues *vals, int index){
+/* Puts a free value-table index on the stack. Returns 0, or -1 after
+ * reporting BDD_MEMORY; the index is then not on the stack and will not be
+ * handed out again. */
+int mtbdd_IndexStackPush(mtbddValues *vals, int index){
    mtbddIndexStackEl *new = (mtbddIndexStackEl*)malloc(sizeof(mtbddIndexStackEl));
-   if(new == NULL){bdd_error(BDD_MEMORY);}
+   if(new == NULL){
+      bdd_error(BDD_MEMORY);
+      return -1;
+   }
 
    new->index = index;
    new->next  = vals->top;
    vals->top  = new;
+   return 0;
 }
 
 int mtbdd_IndexStackPop(mtbddValues *vals){

@@ -135,7 +135,7 @@ BDD mtbdd_operation_param_rec(BDD operand,
                         size_t controlNum, 
                         BDD(*op)(size_t, BDD, BDD, size_t), 
                         size_t param);
-void mtbdd_IndexStackPush(mtbddValues *vals, int index);
+int  mtbdd_IndexStackPush(mtbddValues *vals, int index);
 int  mtbdd_IndexStackPop(mtbddValues *vals);
 void mtbdd_IndexStackFree(mtbddValues *vals);
 size_t mtbdd_leaf_count(BDD mtbdd);

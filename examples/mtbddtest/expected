@@ -130,6 +130,10 @@ PASS: operation_guarded with a control only transforms the HIGH branch
 PASS: operation_guarded of false
 PASS: leaf_count unmarks, so a second count agrees
 PASS: mtbdd dot output contains leaf values
+Missing custom to-string function for terminal type 1.
+PASS: mtbdd dot output reports BDD_OP for a type without a to-string function
+PASS: mtbdd dot output stays well formed, with a placeholder for that terminal
+PASS: mtbdd dot output leaves no node marked after the error
 
 == differential: random MTBDDs ==
 PASS: apply (add and mul) agrees with value tables on 120 random cases
@@ -294,8 +298,15 @@ PASS: CHARVAL: maketerminal and insertvalue return -1
 PASS: CHARVAL: terminal values read as NULL
 PASS: CHARVAL: hash_gbc puts every value in one bucket
 PASS: delete_terminal in CHARVAL leaves the node alone
-Missing custom compare for type 1.
-XFAIL: apply(true, true) with one registered type reports no error
+PASS: apply(true, true) with one registered type reports no error
+PASS: apply(true, true) with one registered type gives a terminal of that type
+PASS: apply on two constants gives a terminal of type 0, whatever the constants
+PASS: apply_param on two constants gives a terminal of type 0
+PASS: apply_unary on a constant gives a terminal of type 0
+PASS: apply_unary_param on a constant gives a terminal of type 0
+PASS: apply on a terminal and a constant keeps the terminal's type, on either side
+PASS: a new value from a terminal and a constant gets the terminal's type, on either side
+PASS: apply never passes a constant's NULL value to the compare function
 
 == terminals across GC and table growth ==
 PASS: LONGVAL: GC frees dead terminals, live ones stay interned
@@ -303,6 +314,23 @@ PASS: DOUBLEVAL: GC frees dead terminals, live ones stay interned
 PASS: CUSTOM leaves are found among internal nodes in shared buckets
 PASS: CUSTOM value table grows past its initial size
 PASS: CUSTOM: GC after growth keeps live leaves and reuses freed slots
+
+== value table when an allocation fails ==
+PASS: maketerminal survives failed value-table and index-stack allocations
+
+== maketerminal at the node limit ==
+PASS: LONGVAL: maketerminal at the node limit reports BDD_NODENUM and returns false
+PASS: LONGVAL: the false constant is untouched
+PASS: LONGVAL: the value-table slot is given back
+PASS: LONGVAL: the same holds while the kernel's error flag is set
+PASS: DOUBLEVAL: maketerminal at the node limit reports BDD_NODENUM and returns false
+PASS: DOUBLEVAL: the false constant is untouched
+PASS: DOUBLEVAL: the value-table slot is given back
+PASS: DOUBLEVAL: the same holds while the kernel's error flag is set
+PASS: CUSTOM: maketerminal at the node limit reports BDD_NODENUM and returns false
+PASS: CUSTOM: the false constant is untouched
+PASS: CUSTOM: the value-table slot is given back
+PASS: CUSTOM: the same holds while the kernel's error flag is set
 
 == failed setvarnum keeps terminals ==
 PASS: setvarnum beyond the node limit fails
@@ -346,5 +374,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=236 failed=0 xfailed=3
+passed=261 failed=0 xfailed=2
 All tests passed.

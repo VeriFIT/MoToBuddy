@@ -11,5 +11,14 @@ set_target_properties(mtbddtest PROPERTIES
     CXX_STANDARD_REQUIRED ON
 )
 
+# The out-of-memory checks make single allocations of the library fail.
+# --wrap sends the library's calls (it is linked statically) to the wrappers
+# in mtbddtest.cpp. Without it the checks are skipped with a note on stderr.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property(TARGET mtbddtest APPEND_STRING PROPERTY
+        LINK_FLAGS " -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
+    target_compile_definitions(mtbddtest PRIVATE MTBDDTEST_WRAP_ALLOC)
+endif()
+
 configure_file(expected expected COPYONLY)
 configure_file(runtest runtest COPYONLY)
