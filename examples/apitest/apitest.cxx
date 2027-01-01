@@ -2033,6 +2033,18 @@ static void test_load_headers() {
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[-1] 0 1\n", r) == BDD_FORMAT,
            "a negative variable in a node line is BDD_FORMAT");
     EXPECT(r == bddfalse, "a load that fails in the node section leaves the root false");
+    r = bddtrue;
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[3] 0 1\n", r) == BDD_FORMAT &&
+               g_last_error == BDD_FORMAT && r == bddfalse,
+           "a variable beyond the variable count in a node line is BDD_FORMAT");
+    r = bddtrue;
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 7\n%Ordering 0 1 2\n7[3] 0 6\n6[1] 0 1\n", r) ==
+                   BDD_FORMAT &&
+               g_last_error == BDD_FORMAT && r == bddfalse,
+           "also in a node that refers to a later one");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[2] 0 1\n", r) == 0 &&
+               r == bdd_ithvar(2),
+           "the last variable is accepted");
 
     /* A chain of 900 nodes listed root first: every node refers to one not
      * yet seen, so the table of unresolved nodes has to grow. */
@@ -2193,6 +2205,7 @@ static void test_leaks() {
         {"@BDD\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\n5[0] 0 1\n", BDD_FORMAT, "load without %Name does not leak"},
         {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\nbad\n", BDD_FORMAT, "load with a bad node line does not leak"},
         {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\n5[-1] 0 1\n", BDD_FORMAT, "load with a negative variable does not leak"},
+        {"@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n4[1] 0 1\n5[7] 0 4\n", BDD_FORMAT, "load with a variable out of range does not leak"},
     };
     for (const auto &l : loads) {
         bdd r;

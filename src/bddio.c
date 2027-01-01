@@ -966,7 +966,10 @@ static int bdd_loaddata(FILE *ifile)
       {
          continue;
       }
-      if (sscanf(line,"%d[%d] %d %d", &key, &var, &low, &high) != 4  ||  var < 0)
+         /* A node on a variable that does not exist cannot be built,
+            neither here nor later as an unresolved node. */
+      if (sscanf(line,"%d[%d] %d %d", &key, &var, &low, &high) != 4  ||
+          var < 0  ||  var >= bddvarnum)
       {
          free(line);
          return bdd_error(BDD_FORMAT);

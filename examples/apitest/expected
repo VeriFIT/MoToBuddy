@@ -564,6 +564,9 @@ PASS: a short %Ordering is BDD_FORMAT
 PASS: a bad %Ordering entry is BDD_FORMAT
 PASS: a negative variable in a node line is BDD_FORMAT
 PASS: a load that fails in the node section leaves the root false
+PASS: a variable beyond the variable count in a node line is BDD_FORMAT
+PASS: also in a node that refers to a later one
+PASS: the last variable is accepted
 PASS: 900 forward references are resolved
 
 == setvarnum and automatic reordering ==
@@ -597,6 +600,7 @@ PASS: load with a short %Ordering does not leak
 PASS: load without %Name does not leak
 PASS: load with a bad node line does not leak
 PASS: load with a negative variable does not leak
+PASS: load with a variable out of range does not leak
 
 == callers of a failing setvarnum ==
 PASS: extvarnum beyond the node limit is BDD_NODENUM
@@ -607,4 +611,4 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
-Summary: 542 passed, 0 failed
+Summary: 546 passed, 0 failed
