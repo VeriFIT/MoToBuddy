@@ -361,10 +361,7 @@ int bdd_setvarnum(int num)
       return bdd_error(BDD_RUNNING);
 
    if (num < 1  ||  num >= MAXVAR)
-   {
-      bdd_error(BDD_RANGE);
-      return bddfalse;
-   }
+      return bdd_error(BDD_RANGE);
 
    if (num < bddvarnum)
       return bdd_error(BDD_DECVNUM);

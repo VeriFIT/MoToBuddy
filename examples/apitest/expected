@@ -386,6 +386,7 @@ PASS: fdd_fprintset without a session prints nothing
 == kernel limits ==
 PASS: bdd_init twice is BDD_RUNNING
 PASS: setvarnum(0) is BDD_RANGE
+PASS: setvarnum above the variable limit is BDD_RANGE
 PASS: setvarnum to the current count is a no-op
 PASS: extvarnum(-1) is BDD_RANGE
 PASS: setmaxincrease(-1) is BDD_SIZE
@@ -597,4 +598,4 @@ PASS: load without %Name does not leak
 PASS: load with a bad node line does not leak
 PASS: load with a negative variable does not leak
 
-Summary: 534 passed, 0 failed
+Summary: 535 passed, 0 failed

@@ -1338,8 +1338,11 @@ static void test_kernel_limits() {
     g_last_error = 0;
     EXPECT(bdd_init(1000, 100) == BDD_RUNNING && g_last_error == BDD_RUNNING, "bdd_init twice is BDD_RUNNING");
     g_last_error = 0;
-    bdd_setvarnum(0);
-    EXPECT(g_last_error == BDD_RANGE && bdd_varnum() == 20, "setvarnum(0) is BDD_RANGE");
+    EXPECT(bdd_setvarnum(0) == BDD_RANGE && g_last_error == BDD_RANGE && bdd_varnum() == 20,
+           "setvarnum(0) is BDD_RANGE");
+    g_last_error = 0;
+    EXPECT(bdd_setvarnum(1 << 30) == BDD_RANGE && g_last_error == BDD_RANGE && bdd_varnum() == 20,
+           "setvarnum above the variable limit is BDD_RANGE");
     EXPECT(bdd_setvarnum(20) == 0 && bdd_varnum() == 20, "setvarnum to the current count is a no-op");
     EXPECT(bdd_extvarnum(-1) == BDD_RANGE, "extvarnum(-1) is BDD_RANGE");
     EXPECT(bdd_setmaxincrease(-1) == BDD_SIZE, "setmaxincrease(-1) is BDD_SIZE");
