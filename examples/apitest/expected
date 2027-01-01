@@ -555,6 +555,11 @@ PASS: sub with mismatched widths is BVEC_SIZE
 PASS: ite with mismatched widths is BVEC_SIZE
 PASS: lth with mismatched widths is BVEC_SIZE
 PASS: lte with mismatched widths is BVEC_SIZE
+PASS: gth with mismatched widths is BVEC_SIZE
+PASS: gte with mismatched widths is BVEC_SIZE
+PASS: equ with mismatched widths is BVEC_SIZE
+PASS: neq with mismatched widths is BVEC_SIZE
+PASS: comparisons of equal widths or with an empty vector are unchanged
 PASS: div with mismatched widths is BVEC_SIZE
 PASS: div of empty vectors is BVEC_SIZE
 PASS: shlfixed by -1 is BVEC_SHIFT
@@ -625,4 +630,4 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
-Summary: 558 passed, 0 failed
+Summary: 563 passed, 0 failed

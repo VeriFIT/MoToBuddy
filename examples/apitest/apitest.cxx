@@ -700,7 +700,8 @@ static void test_bvec() {
     }
 
     /* Oracle: every arithmetic and relational result agrees with integers
-     * modulo 8 for every pair of assignments. */
+     * modulo 8 for every pair of assignments. A product has twice the
+     * width of its operands, so only the low three bits are compared. */
     bvec sum = x + y, diff = x - y, prod = x * y, triple = x * 3;
     bvec shl1 = x << 1, shr1 = x >> 1, shl = x << y, shr = x >> y;
     bvec qf, rf, qv, rv;
@@ -714,7 +715,7 @@ static void test_bvec() {
         for (int yv = 0; yv < 8; ++yv) {
             bdd cube = bv_assign(0, xv) & bv_assign(1, yv);
             auto is = [&](const bvec &v, int value) {
-                return eval_under(v == bvec_con(3, value), cube) == bddtrue;
+                return eval_under(bvec_coerce(3, v) == bvec_con(3, value), cube) == bddtrue;
             };
             auto truth = [&](const bdd &rel, bool expect) {
                 return eval_under(rel, cube) == (expect ? bddtrue : bddfalse);
@@ -1984,9 +1985,19 @@ static void test_bvec_extras() {
     g_last_error = 0;
     EXPECT((v < w3) == bddfalse && g_last_error == BVEC_SIZE, "lth with mismatched widths is BVEC_SIZE");
     g_last_error = 0;
-    bdd lte = (v <= w3);
-    EXPECT(g_last_error == BVEC_SIZE, "lte with mismatched widths is BVEC_SIZE");
-    (void)lte;
+    EXPECT((v <= w3) == bddfalse && g_last_error == BVEC_SIZE, "lte with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v > w3) == bddfalse && g_last_error == BVEC_SIZE, "gth with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v >= w3) == bddfalse && g_last_error == BVEC_SIZE, "gte with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v == w3) == bddfalse && g_last_error == BVEC_SIZE, "equ with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v != w3) == bddfalse && g_last_error == BVEC_SIZE, "neq with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v > v) == bddfalse && (v >= v) == bddtrue && (v != v) == bddfalse && (v == v) == bddtrue &&
+               (e > v) == bddtrue && (e >= v) == bddtrue && (e != v) == bddtrue && g_last_error == 0,
+           "comparisons of equal widths or with an empty vector are unchanged");
     bvec q, r;
     EXPECT(bvec_div(v, w3, q, r) == BVEC_SIZE, "div with mismatched widths is BVEC_SIZE");
     EXPECT(bvec_div(e, e, q, r) == BVEC_SIZE, "div of empty vectors is BVEC_SIZE");
