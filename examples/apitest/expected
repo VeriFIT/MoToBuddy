@@ -412,6 +412,8 @@ PASS: setvarnum succeeds once the limit is lifted
 PASS: reorder_gain before any reordering is 0
 PASS: default error handler exits with the error number
 PASS: default error handler prints the message on stderr
+PASS: default error handler exits with an unknown error number
+PASS: default error handler prints an unknown error number on stderr
 
 == operations restarted by automatic reordering ==
 PASS: restrict restarted after an automatic reordering
@@ -623,4 +625,4 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
-Summary: 556 passed, 0 failed
+Summary: 558 passed, 0 failed

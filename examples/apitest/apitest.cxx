@@ -1404,16 +1404,29 @@ static void test_kernel_limits() {
 
 #if !defined(_WIN32)
     /* The default error handler prints the message and exits with the
-     * error number; run it in a child process. */
-    int pipefd[2];
-    if (pipe(pipefd) == 0) {
+     * error number; run it in a child process. A code without a message
+     * (#73) is printed as a number. */
+    const struct {
+        int code;
+        std::string msg;
+        const char *exits, *prints;
+    } handled[] = {
+        {BDD_VAR, std::string("BD error: ") + bdd_errstring(BDD_VAR) + "\n",
+         "default error handler exits with the error number", "default error handler prints the message on stderr"},
+        {-99, "BD error: Unknown error code -99\n", "default error handler exits with an unknown error number",
+         "default error handler prints an unknown error number on stderr"},
+    };
+    for (const auto &h : handled) {
+        int pipefd[2];
+        if (pipe(pipefd) != 0)
+            continue;
         fflush(stdout);
         fflush(stderr);
         pid_t pid = fork();
         if (pid == 0) {
             close(pipefd[0]);
             dup2(pipefd[1], 2);
-            bdd_default_errhandler(BDD_VAR);
+            bdd_default_errhandler(h.code);
             _exit(99);
         }
         close(pipefd[1]);
@@ -1425,12 +1438,10 @@ static void test_kernel_limits() {
         close(pipefd[0]);
         int status = 0;
         waitpid(pid, &status, 0);
-        EXPECT(WIFEXITED(status) && WEXITSTATUS(status) == -BDD_VAR,
-               "default error handler exits with the error number");
+        EXPECT(WIFEXITED(status) && WEXITSTATUS(status) == -h.code, h.exits);
         /* Compare only the start: a coverage build appends its own
          * messages when the child writes its profile at exit. */
-        std::string msg = std::string("BD error: ") + bdd_errstring(BDD_VAR) + "\n";
-        EXPECT(err.compare(0, msg.size(), msg) == 0, "default error handler prints the message on stderr");
+        EXPECT(err.compare(0, h.msg.size(), h.msg) == 0, h.prints);
     }
 #endif
 }

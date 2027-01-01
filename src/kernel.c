@@ -870,6 +870,10 @@ DESCR   {* Converts a negative error code {\tt errorcode} to a descriptive
 RETURN  {* An error description string if {\tt e} is known, otherwise {\tt NULL}. *}
 ALSO    {* bdd\_err\_hook *}
 */
+   /* BDD_ERRNUM is the size of the string table, not the number of error
+      codes: it has been larger than that since BuDDy 2.4. The entries
+      without a string are NULL, so the codes up to -BDD_ERRNUM that are not
+      defined are unknown as well. */
 const char *bdd_errstring(int e)
 {
    e = abs(e);
@@ -881,7 +885,13 @@ const char *bdd_errstring(int e)
 
 void bdd_default_errhandler(int e)
 {
-   fprintf(stderr, "BD error: %s\n", bdd_errstring(e));
+   const char *msg = bdd_errstring(e);
+
+      /* A code without a string can come from a caller of bdd_error. */
+   if (msg != NULL)
+      fprintf(stderr, "BD error: %s\n", msg);
+   else
+      fprintf(stderr, "BD error: Unknown error code %d\n", e);
    exit(abs(e));
 }
 
