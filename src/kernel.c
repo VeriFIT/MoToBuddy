@@ -641,13 +641,15 @@ DESCR {* This function sets the maximal number of bdd nodes the package may
 	 handler being called until some nodes are deallocated.
 	 A value of 0 is interpreted as an unlimited amount.
 	 It is {\em not} possible to specify
-	 fewer nodes than there has already been allocated. *}
+	 fewer nodes than there has already been allocated. A limit equal
+	 to the current size of the nodetable is allowed and keeps the
+	 table from growing. *}
 RETURN {* The old threshold on succes, otherwise a negative error code. *}
 ALSO   {* bdd\_setmaxincrease, bdd\_setminfreenodes *}
 */
 int bdd_setmaxnodenum(int size)
 {
-   if (size > bddnodesize  ||  size == 0)
+   if (size >= bddnodesize  ||  size == 0)
    {
       int old = bddmaxnodesize;
       bddmaxnodesize = size;

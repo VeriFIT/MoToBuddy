@@ -407,6 +407,10 @@ PASS: lifting the node limit
 PASS: after clear_error the same function builds
 PASS: a generous node limit
 PASS: sifting under a node limit finds the interleaved order
+PASS: a node limit below the table size is BDD_NODES
+PASS: a node limit equal to the table size is accepted
+PASS: and the table does not grow beyond it
+PASS: and it is returned as the old limit
 PASS: setvarnum beyond the node limit fails and keeps the old count
 PASS: setvarnum succeeds once the limit is lifted
 PASS: reorder_gain before any reordering is 0
@@ -630,4 +634,4 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
-Summary: 563 passed, 0 failed
+Summary: 567 passed, 0 failed

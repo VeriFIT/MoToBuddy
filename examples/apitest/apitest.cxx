@@ -1389,6 +1389,26 @@ static void test_kernel_limits() {
     }
     bdd_done();
 
+    /* A limit equal to the current table size is accepted (#54) and stops
+     * the table from growing; one node fewer is BDD_NODES. */
+    bdd_init(100, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(20);
+    int alloc = bdd_getallocnum();
+    g_last_error = 0;
+    EXPECT(bdd_setmaxnodenum(alloc - 1) == BDD_NODES && g_last_error == BDD_NODES,
+           "a node limit below the table size is BDD_NODES");
+    g_last_error = 0;
+    EXPECT(bdd_setmaxnodenum(alloc) == 0 && g_last_error == 0, "a node limit equal to the table size is accepted");
+    {
+        bdd big = equality(10, 0, 10, false);
+        EXPECT(g_last_error == BDD_NODENUM && bdd_getallocnum() == alloc, "and the table does not grow beyond it");
+    }
+    bdd_clear_error();
+    EXPECT(bdd_setmaxnodenum(0) == alloc, "and it is returned as the old limit");
+    bdd_done();
+
     /* A node limit that is already reached while creating the variables. */
     bdd_init(100, 100);
     bdd_gbc_hook(NULL);
