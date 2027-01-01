@@ -311,6 +311,20 @@ PASS: CUSTOM: GC after growth keeps live leaves and reuses freed slots
 == value table when an allocation fails ==
 PASS: maketerminal survives failed value-table and index-stack allocations
 
+== maketerminal at the node limit ==
+PASS: LONGVAL: maketerminal at the node limit reports BDD_NODENUM and returns false
+PASS: LONGVAL: the false constant is untouched
+PASS: LONGVAL: the value-table slot is given back
+PASS: LONGVAL: the same holds while the kernel's error flag is set
+PASS: DOUBLEVAL: maketerminal at the node limit reports BDD_NODENUM and returns false
+PASS: DOUBLEVAL: the false constant is untouched
+PASS: DOUBLEVAL: the value-table slot is given back
+PASS: DOUBLEVAL: the same holds while the kernel's error flag is set
+PASS: CUSTOM: maketerminal at the node limit reports BDD_NODENUM and returns false
+PASS: CUSTOM: the false constant is untouched
+PASS: CUSTOM: the value-table slot is given back
+PASS: CUSTOM: the same holds while the kernel's error flag is set
+
 == failed setvarnum keeps terminals ==
 PASS: setvarnum beyond the node limit fails
 PASS: the terminal keeps its value and stays interned
@@ -353,5 +367,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=240 failed=0 xfailed=3
+passed=252 failed=0 xfailed=3
 All tests passed.

@@ -2822,6 +2822,76 @@ static void test_value_table_out_of_memory() {
 }
 
 /* ------------------------------------------------------------------------=
+ * Tests: maketerminal when no node is left (#75)
+ * ---------------------------------------------------------------------= */
+
+/* bdd_makenode returns 0 at the node limit. The terminal's fields used to
+ * be written into node 0, the false constant, and the value-table slot
+ * stayed taken. */
+static void check_maketerminal_node_limit(domainTypes domain, const char *name) {
+    mtbdd_init(100, 100);
+    SETDOMAIN(domain);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_mtbdd_error);
+    bdd_setvarnum(2);
+    unsigned type = 0;
+    if (domain == CUSTOM) {
+        mtbdd_new_terminal_type();   /* so that the type below is not 0 */
+        type = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(type, int_cmp);
+        mtbdd_register_hash_function(type, int_hash);
+        mtbdd_register_free_function(type, int_freefun_internals_only);
+    }
+    auto make = [&](int i) -> BDD {
+        long lv = 1000 + i;
+        double dv = 0.5 + i;
+        void *v = domain == LONGVAL ? (void *)&lv : domain == DOUBLEVAL ? (void *)&dv : box_int(i);
+        return mtbdd_maketerminal(v, type);
+    };
+    bdd_setmaxnodenum(bdd_getallocnum() + 1);   /* the node table cannot grow */
+    const BddNode false_before = bddnodes[0];
+    auto false_intact = [&] {
+        return bddnodes[0].low == false_before.low && bddnodes[0].high == false_before.high &&
+               bddnodes[0].refcou == false_before.refcou && bddnodes[0].level == false_before.level;
+    };
+
+    /* Referenced terminals until the table is full. */
+    g_mtbdd_error = 0;
+    g_freefun_calls = 0;
+    int used = 0, i = 0;
+    BDD t = -1;
+    for (; i < 300 && g_mtbdd_error == 0; ++i) {
+        used = mtbddTerminalUsed;
+        t = bdd_addref(make(i));
+    }
+    char msg[160];
+    snprintf(msg, sizeof msg, "%s: maketerminal at the node limit reports BDD_NODENUM and returns false", name);
+    EXPECT(g_mtbdd_error == BDD_NODENUM && t == 0, msg);
+    snprintf(msg, sizeof msg, "%s: the false constant is untouched", name);
+    EXPECT(false_intact(), msg);
+    snprintf(msg, sizeof msg, "%s: the value-table slot is given back", name);
+    EXPECT(mtbddTerminalUsed == used && g_freefun_calls == (domain == CUSTOM ? 1 : 0), msg);
+
+    /* With the error still set, bdd_makenode returns 0 without reporting. */
+    g_mtbdd_error = 0;
+    t = make(i);
+    snprintf(msg, sizeof msg, "%s: the same holds while the kernel's error flag is set", name);
+    EXPECT(t == 0 && g_mtbdd_error == 0 && false_intact() && mtbddTerminalUsed == used &&
+               g_freefun_calls == (domain == CUSTOM ? 2 : 0),
+           msg);
+
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+}
+
+static void test_maketerminal_node_limit() {
+    printf("\n== maketerminal at the node limit ==\n");
+    check_maketerminal_node_limit(LONGVAL, "LONGVAL");
+    check_maketerminal_node_limit(DOUBLEVAL, "DOUBLEVAL");
+    check_maketerminal_node_limit(CUSTOM, "CUSTOM");
+}
+
+/* ------------------------------------------------------------------------=
  * Tests: GC and value-table growth with live terminals
  * ---------------------------------------------------------------------= */
 
@@ -3280,6 +3350,7 @@ int main() {
     test_terminal_edge_cases();
     test_terminal_gc_and_growth();
     test_value_table_out_of_memory();
+    test_maketerminal_node_limit();
     test_setvarnum_failure_keeps_terminals();
     test_guarded_invalid_flags();
     test_ite_level_orders();

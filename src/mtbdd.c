@@ -105,6 +105,18 @@ int mtbdd_init(int initnodesize, int cs) {
 }
 
 
+/* Takes back the value-table slot that mtbdd_insertvalue assigned, for a
+ * terminal whose node could not be created. A CUSTOM value is released. */
+static void mtbdd_removevalue(int index, mtbdd_terminal_type type)
+{
+   if (domaintype == CUSTOM) {
+      mtbdd_release_temp_value(mtbddterminalVals.customPointers[index], type);
+      mtbddterminalVals.customPointers[index] = NULL;
+   }
+   if (mtbdd_IndexStackPush(&mtbddterminalVals, index) == 0)
+      mtbddTerminalUsed--;   /* see mtbdd_delete_terminal */
+}
+
 #ifndef NDEBUG
 /* A new CUSTOM terminal must compare equal to itself, and a hash callback
  * must return the same value that selected its bucket. A violation is
@@ -144,7 +156,8 @@ static void mtbdd_check_new_terminal(void *value, mtbdd_terminal_type type,
  * 
  * @return ID of the created terminal node, or one of already existing and found.
  *         bddfalse after a reported error (no compare function for a CUSTOM
- *         type, BDD_MEMORY for the value table) and for a NULL value; -1 in
+ *         type, BDD_MEMORY for the value table, no node left for the
+ *         terminal) and for a NULL value; -1 in
  *         a domain without terminal support. No node is created in these
  *         cases. In the CUSTOM domain the value is then released, as it is
  *         for a duplicate.
@@ -171,6 +184,12 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
             int valIndex = mtbdd_insertvalue(value);
             if (valIndex < 0) {return bddfalse;} /* BDD_MEMORY, already reported */
             foundTerminal = bdd_makenode(MAXLEVEL, lowLong, highLong); // create new node
+            if (foundTerminal < 2) {
+               /* No node: bdd_makenode reported BDD_NODENUM, or an earlier
+                * error is still set. Node 0 is the false constant. */
+               mtbdd_removevalue(valIndex, type);
+               return bddfalse;
+            }
             node = &bddnodes[foundTerminal];
             /* Must use the slot from insertvalue — IndexStack may recycle holes,
              * so mtbddTerminalUsed-1 is not the assigned index after GC. */
@@ -197,6 +216,10 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
             int valIndex = mtbdd_insertvalue(value);
             if (valIndex < 0) {return bddfalse;} /* BDD_MEMORY, already reported */
             foundTerminal = bdd_makenode(MAXLEVEL, lowDouble, highDouble); // create new node
+            if (foundTerminal < 2) {   /* see LONGVAL above */
+               mtbdd_removevalue(valIndex, type);
+               return bddfalse;
+            }
             node = &bddnodes[foundTerminal];
             HIGHp(node) = valIndex;
             TERMINALTYPEp(node) = type;   /* see LONGVAL above */
@@ -227,6 +250,10 @@ int mtbdd_maketerminal(void *value, mtbdd_terminal_type type) {
                return bddfalse;
             }
             foundTerminal = bdd_makenode(MAXLEVEL, custom, 42);
+            if (foundTerminal < 2) {   /* see LONGVAL above */
+               mtbdd_removevalue(valIndex, type);
+               return bddfalse;
+            }
             node = &bddnodes[foundTerminal];
             HIGHp(node) = valIndex;
          }
