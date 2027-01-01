@@ -503,6 +503,10 @@ static void test_apply_guarded() {
  * Tests: ITE
  * ---------------------------------------------------------------------= */
 
+/* Error hook that records the last error code instead of aborting. */
+static int g_mtbdd_error = 0;
+static void record_mtbdd_error(int e) { g_mtbdd_error = e; }
+
 static void test_ite() {
     printf("\n== mtbdd_ite ==\n");
     Fixture f = setup_custom(3);
@@ -516,17 +520,18 @@ static void test_ite() {
     BDD same = mtbdd_ite(fnode, t2, t2);
     EXPECT(same == t2, "ite(f,g,g) returns g");
 
-    /* ite(f,g,h) builds a new node and must not mutate f */
+    /* ite(f,g,h) builds a new node (h where f is 0, g where f is 1)
+     * and must not mutate f */
     BDD a = make_int_leaf(f, 10);
     BDD b = make_int_leaf(f, 20);
-    BDD x = bdd_makenode(1, t0, t1);
+    BDD x = bdd_makenode(1, 0, 1);
     BDD x_low_before = LOW(x);
     BDD x_high_before = HIGH(x);
     BDD ite_res = mtbdd_ite(x, a, b);
 
     bool children_ok =
         ISTERMINAL(LOW(ite_res)) && ISTERMINAL(HIGH(ite_res)) &&
-        leaf_int(LOW(ite_res)) == 10 && leaf_int(HIGH(ite_res)) == 20;
+        leaf_int(LOW(ite_res)) == 20 && leaf_int(HIGH(ite_res)) == 10;
     bool x_untouched = (LOW(x) == x_low_before && HIGH(x) == x_high_before);
 
     EXPECT(children_ok && x_untouched && ite_res != x,
@@ -539,13 +544,70 @@ static void test_ite() {
      * Use non-terminal g,h so different f yield different results. */
     BDD ga = bdd_makenode(1, a, b);
     BDD ha = bdd_makenode(1, b, a);
-    BDD y = bdd_makenode(0, t0, t1);
-    BDD z = bdd_makenode(0, t1, t2);
+    BDD y = bdd_makenode(0, 0, 1);
+    BDD z = bdd_makenode(0, 1, 0);
     BDD r1 = mtbdd_ite(y, ga, ha);
     BDD r2 = mtbdd_ite(y, ga, ha);
     EXPECT(r1 == r2, "ite cache hit returns same node for identical (f,g,h)");
     BDD r3 = mtbdd_ite(z, ga, ha);
     EXPECT(r3 != r1, "ite with different f does not reuse wrong cache entry");
+
+    /* Equal nodes are shared, so the two checks above hold without any
+     * cache. Look at the cache itself: the result is stored under its key,
+     * and a stored result is what the next call returns (planted here). */
+    BddCacheData *ey = BddCache_lookup(&mtbdd_cache_ite, HASH3(y, ga, ha));
+    EXPECT(BddCache_is_valid(&mtbdd_cache_ite, ey) && ey->a == y && ey->b == ga &&
+               ey->c == ha && ey->r.res == r1,
+           "ite stores its result under (f,g,h)");
+    ey->r.res = a;
+    EXPECT(mtbdd_ite(y, ga, ha) == a, "ite returns the stored result on a hit");
+    ey->r.res = r1;
+    /* An entry in the slot of (z,ga,ha) whose key differs in one component
+     * is not a hit. */
+    BddCacheData *ez = BddCache_lookup(&mtbdd_cache_ite, HASH3(z, ga, ha));
+    int key_ok = 0;
+    BddCache_store(ez, &mtbdd_cache_ite, y, ga, ha, a);
+    key_ok += mtbdd_ite(z, ga, ha) == r3;
+    BddCache_store(ez, &mtbdd_cache_ite, z, ha, ha, a);
+    key_ok += mtbdd_ite(z, ga, ha) == r3;
+    BddCache_store(ez, &mtbdd_cache_ite, z, ga, ga, a);
+    key_ok += mtbdd_ite(z, ga, ha) == r3;
+    EXPECT(key_ok == 3, "ite compares f, g and h of a cache entry");
+
+    /* f must be a Boolean BDD: a non-0/1 leaf in f is BDD_ILLBDD, also on
+     * the second call (the bad result is not cached), and a valid call
+     * afterwards still works. */
+    bdd_error_hook(record_mtbdd_error);
+    BDD bad_f = bdd_addref(bdd_makenode(0, t1, 1));
+    g_mtbdd_error = 0;
+    BDD nb1 = mtbdd_ite(bad_f, a, b);
+    bool nb1_ok = g_mtbdd_error == BDD_ILLBDD && nb1 == 0;
+    g_mtbdd_error = 0;
+    BDD nb2 = mtbdd_ite(bad_f, a, b);
+    EXPECT(nb1_ok && g_mtbdd_error == BDD_ILLBDD && nb2 == 0,
+           "ite with a non-Boolean f reports BDD_ILLBDD and returns 0, every time");
+    g_mtbdd_error = 0;
+    BDD ok = mtbdd_ite(y, a, b);
+    EXPECT(g_mtbdd_error == 0 && LOW(ok) == b && HIGH(ok) == a,
+           "ite after a non-Boolean f still works");
+    EXPECT(mtbdd_ite(bad_f, a, a) == a && g_mtbdd_error == 0,
+           "ite(f, g, g) returns g without looking at f");
+
+    /* The bad leaf on the HIGH side, below other variables, and with inner
+     * g and h: the error leaves the reference stack as it was. */
+    BDD deep_f = bdd_addref(bdd_makenode(0, 1, bdd_makenode(1, 0, bdd_makenode(2, 1, t2))));
+    BDD inner_g = bdd_addref(bdd_makenode(1, a, b));
+    BDD inner_h = bdd_addref(bdd_makenode(2, b, a));
+    int *stack_before = bddrefstacktop;
+    g_mtbdd_error = 0;
+    BDD nb3 = mtbdd_ite(deep_f, inner_g, inner_h);
+    EXPECT(g_mtbdd_error == BDD_ILLBDD && nb3 == 0 && bddrefstacktop == stack_before,
+           "ite with a non-Boolean leaf deep in f reports BDD_ILLBDD and unwinds the reference stack");
+    bdd_delref(inner_h);
+    bdd_delref(inner_g);
+    bdd_delref(deep_f);
+    bdd_delref(bad_f);
+    bdd_error_hook(bdd_default_errhandler);
 
     teardown();
 }
@@ -1136,8 +1198,6 @@ static void test_differential() {
 }
 
 /* Argument checks: invalid nodes, NULL operations, and use before init. */
-static int g_mtbdd_error = 0;
-static void record_mtbdd_error(int e) { g_mtbdd_error = e; }
 
 static void test_mtbdd_argument_checks() {
     printf("\n== argument checks ==\n");
@@ -2768,9 +2828,23 @@ static BDD eval_path(BDD n, int a) {
     return n;
 }
 
-/* ite(f, g, h) agrees with f ? g : h on every assignment of 4 levels. */
+/* Every inner node lies above its children and has two different ones. */
+static bool well_formed(BDD n) {
+    if (ISCONST(n) || ISTERMINAL(n))
+        return true;
+    for (BDD c : {LOW(n), HIGH(n)})
+        if (!ISCONST(c) && !ISTERMINAL(c) && LEVEL(c) <= LEVEL(n))
+            return false;
+    return LOW(n) != HIGH(n) && well_formed(LOW(n)) && well_formed(HIGH(n));
+}
+
+/* ite(f, g, h) agrees with f ? g : h on every assignment of 4 levels, and
+ * is a well-formed diagram: following paths by level alone would accept a
+ * result with its variables out of order. */
 static bool ite_matches(BDD f, BDD g, BDD h) {
     BDD res = mtbdd_ite(f, g, h);
+    if (!well_formed(res))
+        return false;
     for (int a = 0; a < 16; ++a) {
         BDD want = eval_path(f, a) == 1 ? eval_path(g, a) : eval_path(h, a);
         if (eval_path(res, a) != want)
@@ -2797,11 +2871,12 @@ static void test_ite_level_orders() {
     EXPECT(ite_matches(x(2), N(1, a, b), N(0, N(3, c, d), N(3, c, e))),
            "ite: h above g above f");
 
-    /* Both branches leaves: the shortcut builds node(LEVEL(f), g, h),
-     * which puts g on the LOW edge and ignores f below its top. */
-    XFAIL_EXPECT(ite_matches(x(0), a, b), "ite(x0, g, h) with leaf g, h selects g where x0 = 1");
-    XFAIL_EXPECT(ite_matches(N(0, 0, x(1)), a, b),
-                 "ite(x0 & x1, g, h) with leaf g, h depends on x1");
+    /* Both branches leaves (#45): g where f is 1, and f below its top
+     * variable counts too. */
+    EXPECT(ite_matches(x(0), a, b), "ite(x0, g, h) with leaf g, h selects g where x0 = 1");
+    EXPECT(ite_matches(N(0, 0, x(1)), a, b),
+           "ite(x0 & x1, g, h) with leaf g, h depends on x1");
+    EXPECT(ite_matches(N(1, x(3), 1), c, d), "ite(x1 | x3, g, h) with leaf g, h");
     teardown();
 }
 
