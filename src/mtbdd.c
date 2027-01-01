@@ -1071,8 +1071,12 @@ BDD mtbdd_set_decision(BDD f, BDD g, BDD h){
  * @param h MTBDD for the assignments where f is 0
  *
  * @return The result; bddfalse after reporting BDD_ILLBDD for an id outside
- *         the node table, or for an f with a leaf other than 0 and 1
+ *         the node table, or when the recursion reaches a leaf of f other
+ *         than 0 and 1. Such a leaf goes unnoticed where g and h agree
+ *         below it: the result there is g without looking at f.
  */
+static BDD mtbdd_ite_rec(BDD f, BDD g, BDD h);
+
 BDD mtbdd_ite(BDD f, BDD g, BDD h){
    BDD res;
 
@@ -1091,7 +1095,7 @@ BDD mtbdd_ite(BDD f, BDD g, BDD h){
 /* Recursion of mtbdd_ite. Returns -1, and caches nothing on the way up, if
  * f reaches a leaf other than 0 and 1: such a leaf has no children, its
  * LOW/HIGH hold a value index. */
-BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
+static BDD mtbdd_ite_rec(BDD f, BDD g, BDD h){
 
    BddCacheData *entry;
    BDD res;

@@ -552,6 +552,28 @@ static void test_ite() {
     BDD r3 = mtbdd_ite(z, ga, ha);
     EXPECT(r3 != r1, "ite with different f does not reuse wrong cache entry");
 
+    /* Equal nodes are shared, so the two checks above hold without any
+     * cache. Look at the cache itself: the result is stored under its key,
+     * and a stored result is what the next call returns (planted here). */
+    BddCacheData *ey = BddCache_lookup(&mtbdd_cache_ite, HASH3(y, ga, ha));
+    EXPECT(BddCache_is_valid(&mtbdd_cache_ite, ey) && ey->a == y && ey->b == ga &&
+               ey->c == ha && ey->r.res == r1,
+           "ite stores its result under (f,g,h)");
+    ey->r.res = a;
+    EXPECT(mtbdd_ite(y, ga, ha) == a, "ite returns the stored result on a hit");
+    ey->r.res = r1;
+    /* An entry in the slot of (z,ga,ha) whose key differs in one component
+     * is not a hit. */
+    BddCacheData *ez = BddCache_lookup(&mtbdd_cache_ite, HASH3(z, ga, ha));
+    int key_ok = 0;
+    BddCache_store(ez, &mtbdd_cache_ite, y, ga, ha, a);
+    key_ok += mtbdd_ite(z, ga, ha) == r3;
+    BddCache_store(ez, &mtbdd_cache_ite, z, ha, ha, a);
+    key_ok += mtbdd_ite(z, ga, ha) == r3;
+    BddCache_store(ez, &mtbdd_cache_ite, z, ga, ga, a);
+    key_ok += mtbdd_ite(z, ga, ha) == r3;
+    EXPECT(key_ok == 3, "ite compares f, g and h of a cache entry");
+
     /* f must be a Boolean BDD: a non-0/1 leaf in f is BDD_ILLBDD, also on
      * the second call (the bad result is not cached), and a valid call
      * afterwards still works. */
@@ -2806,9 +2828,23 @@ static BDD eval_path(BDD n, int a) {
     return n;
 }
 
-/* ite(f, g, h) agrees with f ? g : h on every assignment of 4 levels. */
+/* Every inner node lies above its children and has two different ones. */
+static bool well_formed(BDD n) {
+    if (ISCONST(n) || ISTERMINAL(n))
+        return true;
+    for (BDD c : {LOW(n), HIGH(n)})
+        if (!ISCONST(c) && !ISTERMINAL(c) && LEVEL(c) <= LEVEL(n))
+            return false;
+    return LOW(n) != HIGH(n) && well_formed(LOW(n)) && well_formed(HIGH(n));
+}
+
+/* ite(f, g, h) agrees with f ? g : h on every assignment of 4 levels, and
+ * is a well-formed diagram: following paths by level alone would accept a
+ * result with its variables out of order. */
 static bool ite_matches(BDD f, BDD g, BDD h) {
     BDD res = mtbdd_ite(f, g, h);
+    if (!well_formed(res))
+        return false;
     for (int a = 0; a < 16; ++a) {
         BDD want = eval_path(f, a) == 1 ? eval_path(g, a) : eval_path(h, a);
         if (eval_path(res, a) != want)
