@@ -51,6 +51,26 @@ static void mtbdd_release_temp_value(void *value, mtbdd_terminal_type type)
    free(value);
 }
 
+/* Why an apply recursion is unwinding, or MTBDD_APPLY_RUNNING when it is not.
+ * MTBDD_APPLY_MISMATCH: two terminals of different CUSTOM types met.
+ * MTBDD_APPLY_FAILED: a leaf result could not be made into a terminal (no
+ * compare function for its type, or mtbdd_maketerminal failed); see
+ * mtbdd_leaf_result for what is reported.
+ *
+ * While the state is not MTBDD_APPLY_RUNNING the recursion only unwinds: it
+ * visits no further pair, builds no node, and caches nothing, so no entry of
+ * the apply cache depends on the leaf that is missing. The entry point
+ * resets the state, reports BDD_TERMTYPE for a mismatch, and returns
+ * bddfalse.
+ *
+ * No callback runs while the state is set (it is set after the error handler
+ * and the free function have returned), so an apply started from an
+ * operation, a GC hook, or the error handler always finds it clear and
+ * cannot hide a failure of the apply around it. */
+enum { MTBDD_APPLY_RUNNING = 0, MTBDD_APPLY_MISMATCH, MTBDD_APPLY_FAILED };
+static int mtbdd_apply_abort = MTBDD_APPLY_RUNNING;
+static mtbdd_terminal_type mtbdd_apply_mismatch_l, mtbdd_apply_mismatch_r;
+
 /* Turns the value an apply callback returned at a leaf into a terminal.
  * Takes ownership of value. In the CUSTOM domain, a result equal to an
  * operand's value reuses that operand (r < 0 for unary operations) and sets
@@ -59,7 +79,14 @@ static void mtbdd_release_temp_value(void *value, mtbdd_terminal_type type)
  * the caller returns the operand without caching, as before: downstream
  * code (MEDUSA's allocation counters) relies on the callback running again
  * for such results. In the other domains the value is copied into the
- * terminal, so the buffer is freed; there are no compare functions. */
+ * terminal, so the buffer is freed; there are no compare functions.
+ *
+ * A NULL value is the callback's way to ask for bddfalse. Every other
+ * result that is not a terminal is a failure: mtbdd_apply_abort is set, so
+ * that the caller unwinds without caching. The error is reported where it
+ * happens, with two exceptions that report nothing new: an earlier error
+ * is still set (bdd_makenode then returns 0), or no terminal domain is set
+ * (mtbdd_maketerminal then returns -1). */
 static BDD mtbdd_leaf_result(void *value, mtbdd_terminal_type type,
                              BDD l, void *valueL, BDD r, void *valueR,
                              int *reused)
@@ -70,6 +97,8 @@ static BDD mtbdd_leaf_result(void *value, mtbdd_terminal_type type,
    if (domaintype != CUSTOM) {
       BDD t = mtbdd_maketerminal(value, type);
       free(value);
+      if (t < 2)
+         mtbdd_apply_abort = MTBDD_APPLY_FAILED;
       return t;
    }
    mtbdd_terminal_compare_function_t cmp =
@@ -78,6 +107,7 @@ static BDD mtbdd_leaf_result(void *value, mtbdd_terminal_type type,
       printf("Missing custom compare for type %d.\n", type);
       bdd_error(BDD_OP);
       mtbdd_release_temp_value(value, type);
+      mtbdd_apply_abort = MTBDD_APPLY_FAILED;
       return bddfalse;
    }
    if (valueL != NULL && cmp(value, valueL)) {
@@ -90,7 +120,12 @@ static BDD mtbdd_leaf_result(void *value, mtbdd_terminal_type type,
       *reused = 1;
       return r;
    }
-   return mtbdd_maketerminal(value, type);
+   {
+      BDD t = mtbdd_maketerminal(value, type);
+      if (t < 2)
+         mtbdd_apply_abort = MTBDD_APPLY_FAILED;
+      return t;
+   }
 }
 
 /* Type of the terminal built from what an apply callback returned at the
@@ -588,17 +623,6 @@ mtbdd_terminal_type mtbdd_get_terminal_type(BDD terminal) {
 }
 
 
-/* Set by the apply recursions when two terminals of different CUSTOM types
- * meet. From then on the recursion only unwinds: it visits no further pair,
- * builds no node, and caches nothing. The entry point clears the flag,
- * reports BDD_TERMTYPE once, and returns bddfalse.
- *
- * No callback runs while the flag is set, so an apply started from an
- * operation, a GC hook, or the error handler always finds it clear and
- * cannot hide a mismatch of the apply around it. */
-static int mtbdd_apply_mismatch = 0;
-static mtbdd_terminal_type mtbdd_apply_mismatch_l, mtbdd_apply_mismatch_r;
-
 /* Nonzero (and recorded) if l and r are terminals that apply must not mix.
  * The constant terminals stay compatible with every type. */
 static int mtbdd_apply_types_clash(BDD l, BDD r,
@@ -607,34 +631,40 @@ static int mtbdd_apply_types_clash(BDD l, BDD r,
 {
    if (domaintype != CUSTOM || ISCONST(l) || ISCONST(r) || tl == tr)
       return 0;
-   mtbdd_apply_mismatch = 1;
+   mtbdd_apply_abort = MTBDD_APPLY_MISMATCH;
    mtbdd_apply_mismatch_l = tl;
    mtbdd_apply_mismatch_r = tr;
    return 1;
 }
 
-/* Entry-point side: report a mismatch found during the recursion. */
+/* Entry-point side: end an unwinding recursion. A mismatch is reported
+ * here; a failed leaf is not reported again. */
 static BDD mtbdd_apply_finish(BDD res, const char *who)
 {
-   if (!mtbdd_apply_mismatch)
+   int why = mtbdd_apply_abort;
+   if (why == MTBDD_APPLY_RUNNING)
       return res;
-   mtbdd_apply_mismatch = 0;
+   mtbdd_apply_abort = MTBDD_APPLY_RUNNING;
+   if (why == MTBDD_APPLY_FAILED)
+      return bddfalse;
    fprintf(stderr, "Error: %s on terminals of CUSTOM types %u and %u\n",
            who, mtbdd_apply_mismatch_l, mtbdd_apply_mismatch_r);
    bdd_error(BDD_TERMTYPE);
    return bddfalse;
 }
 
-/* Node of an apply result, or bddfalse when unwinding from a mismatch. */
+/* Node of an apply result, or bddfalse when the recursion is unwinding. */
 static BDD mtbdd_apply_node(int level, BDD low, BDD high)
 {
-   if (mtbdd_apply_mismatch)
+   if (mtbdd_apply_abort)
       return bddfalse;
    return bdd_makenode(level, low, high);
 }
 
 static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*));
 static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t), size_t param);
+static BDD mtbdd_apply_unary_rec(BDD l, void*(*op)(void*));
+static BDD mtbdd_apply_unary_param_rec(BDD l, void*(*op)(void*, size_t), size_t param);
 
 BDD mtbdd_apply(BDD l, BDD r, void*(*op)(void*, void*)){
    CHECKa(l, bddfalse);
@@ -655,7 +685,7 @@ static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
     BddCacheData *entry;
     BDD res;
 
-    if (mtbdd_apply_mismatch)
+    if (mtbdd_apply_abort)
         return bddfalse;
 
     entry = BddCache_lookup(&mtbdd_cache_apply, HASH3(l,r,(int)(size_t)op)); // hash is calculated from ID of left, right BDD nodes and casted address of the operation
@@ -679,6 +709,8 @@ static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
                                 l, terminalValueL, r, terminalValueR, &reused);
         if (reused)
             return res;
+        if (mtbdd_apply_abort)
+            return bddfalse;   /* the leaf failed; nothing is cached */
     }
     else{
       if(LEVEL(l) == LEVEL(r)){
@@ -698,7 +730,7 @@ static BDD mtbdd_apply_rec(BDD l, BDD r, void*(*op)(void*, void*)) {
       }
 
       POPREF(2);
-      if (mtbdd_apply_mismatch)
+      if (mtbdd_apply_abort)
          return bddfalse;   /* a partial result must not be cached */
    }
    // add reference to cache
@@ -734,7 +766,7 @@ static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t),
     BddCacheData *entry;
     BDD res;
 
-    if (mtbdd_apply_mismatch)
+    if (mtbdd_apply_abort)
         return bddfalse;
 
     entry = BddCache_lookup(&mtbdd_cache_apply,
@@ -760,6 +792,8 @@ static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t),
                                 l, terminalValueL, r, terminalValueR, &reused);
         if (reused)
             return res;
+        if (mtbdd_apply_abort)
+            return bddfalse;   /* the leaf failed; nothing is cached */
     }
     else{
       if(LEVEL(l) == LEVEL(r)){
@@ -779,7 +813,7 @@ static BDD mtbdd_apply_param_rec(BDD l, BDD r, void*(*op)(void*, void*, size_t),
       }
 
       POPREF(2);
-      if (mtbdd_apply_mismatch)
+      if (mtbdd_apply_abort)
          return bddfalse;   /* a partial result must not be cached */
    }
    // add reference to cache
@@ -928,12 +962,15 @@ BDD mtbdd_apply_unary(BDD l, void*(*op)(void*)) {
    }
    //INITREF;
    BDD res = mtbdd_apply_unary_rec(l, op);
-   return res;
+   return mtbdd_apply_finish(res, "mtbdd_apply_unary");
 }
 
-BDD mtbdd_apply_unary_rec(BDD l, void*(*op)(void*)) {
+static BDD mtbdd_apply_unary_rec(BDD l, void*(*op)(void*)) {
     BddCacheData *entry;
     BDD res;
+
+    if (mtbdd_apply_abort)
+        return bddfalse;
 
     entry = BddCache_lookup(&mtbdd_cache_apply, HASH2(l, (int)(size_t)op));
     if ( BddCache_is_valid(&mtbdd_cache_apply, entry) && 
@@ -950,11 +987,15 @@ BDD mtbdd_apply_unary_rec(BDD l, void*(*op)(void*)) {
                                 l, terminalValue, -1, NULL, &reused);
         if (reused)
             return res;
+        if (mtbdd_apply_abort)
+            return bddfalse;   /* the leaf failed; nothing is cached */
     } else {
         PUSHREF(mtbdd_apply_unary_rec(LOW(l), op));
         PUSHREF(mtbdd_apply_unary_rec(HIGH(l), op));
-        res = bdd_makenode(LEVEL(l), READREF(2), READREF(1));
+        res = mtbdd_apply_node(LEVEL(l), READREF(2), READREF(1));
         POPREF(2);
+        if (mtbdd_apply_abort)
+            return bddfalse;   /* a partial result must not be cached */
     }
 
     BddCache_store(entry, &mtbdd_cache_apply, l, -1, (int)(size_t)op, res);
@@ -971,12 +1012,15 @@ BDD mtbdd_apply_unary_param(BDD l, void*(*op)(void*, size_t), size_t param) {
    }
    //INITREF;
    BDD res = mtbdd_apply_unary_param_rec(l, op, param);
-   return res;
+   return mtbdd_apply_finish(res, "mtbdd_apply_unary_param");
 }
 
-BDD mtbdd_apply_unary_param_rec(BDD l, void*(*op)(void*, size_t), size_t param) {
+static BDD mtbdd_apply_unary_param_rec(BDD l, void*(*op)(void*, size_t), size_t param) {
     BddCacheData *entry;
     BDD res;
+
+    if (mtbdd_apply_abort)
+        return bddfalse;
 
     entry = BddCache_lookup(&mtbdd_cache_apply,
        HASH4(l, (int)(size_t)op, CACHE_SIZE_T_LO(param), CACHE_SIZE_T_HI(param)));
@@ -995,11 +1039,15 @@ BDD mtbdd_apply_unary_param_rec(BDD l, void*(*op)(void*, size_t), size_t param) 
                                 l, terminalValue, -1, NULL, &reused);
         if (reused)
             return res;
+        if (mtbdd_apply_abort)
+            return bddfalse;   /* the leaf failed; nothing is cached */
     } else {
         PUSHREF(mtbdd_apply_unary_param_rec(LOW(l), op, param));
         PUSHREF(mtbdd_apply_unary_param_rec(HIGH(l), op, param));
-        res = bdd_makenode(LEVEL(l), READREF(2), READREF(1));
+        res = mtbdd_apply_node(LEVEL(l), READREF(2), READREF(1));
         POPREF(2);
+        if (mtbdd_apply_abort)
+            return bddfalse;   /* a partial result must not be cached */
     }
 
     BddCache_store_sizet_b(entry, &mtbdd_cache_apply, l, param, (int)(size_t)op, res);

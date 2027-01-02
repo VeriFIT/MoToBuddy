@@ -2993,6 +2993,307 @@ static void test_maketerminal_node_limit() {
 }
 
 /* ------------------------------------------------------------------------=
+ * Tests: an apply whose leaf result cannot be made into a terminal (#79)
+ * ---------------------------------------------------------------------= */
+
+static int g_leaf_errors = 0, g_leaf_error = 0, g_leaf_calls = 0;
+static void record_leaf_error(int e) {
+    ++g_leaf_errors;
+    g_leaf_error = e;
+}
+static void reset_leaf() { g_leaf_errors = g_leaf_error = g_leaf_calls = 0; }
+
+static void *leaf_neg(void *v) {
+    ++g_leaf_calls;
+    return box_int(-*(int *)v);
+}
+static void *leaf_neg_param(void *v, size_t p) {
+    ++g_leaf_calls;
+    return box_int((int)p - *(int *)v);
+}
+static void *leaf_add(void *l, void *r) {
+    ++g_leaf_calls;
+    return box_int(*(int *)l + *(int *)r);
+}
+static void *leaf_add_param(void *l, void *r, size_t p) {
+    ++g_leaf_calls;
+    return box_int(*(int *)l + *(int *)r + (int)p);
+}
+static void *leaf_null(void *, void *) {
+    ++g_leaf_calls;
+    return nullptr;
+}
+
+/* An apply started from the error handler or from a free function, while
+ * the apply around it is failing. */
+static void *leaf_neg_quiet(void *v) { return box_int(-*(int *)v); }
+static BDD g_leaf_nested_arg = 0, g_leaf_nested_res = 0;
+static bool g_leaf_nest_in_free = false;
+static void nesting_leaf_error(int e) {
+    record_leaf_error(e);
+    g_leaf_nested_res = mtbdd_apply_unary(g_leaf_nested_arg, leaf_neg_quiet);
+}
+static void nesting_freefun(void *) {
+    if (g_leaf_nest_in_free)
+        g_leaf_nested_res = mtbdd_apply_unary(g_leaf_nested_arg, leaf_neg_quiet);
+}
+
+/* The four apply variants that make terminals from callback results. */
+enum LeafVariant { LEAF_UNARY, LEAF_UNARY_PARAM, LEAF_BINARY, LEAF_BINARY_PARAM, LEAF_VARIANTS };
+static const char *const leaf_variant_name[LEAF_VARIANTS] = {
+    "apply_unary", "apply_unary_param", "apply", "apply_param"};
+static BDD run_leaf_variant(int variant, BDD x) {
+    switch (variant) {
+    case LEAF_UNARY:       return mtbdd_apply_unary(x, leaf_neg);
+    case LEAF_UNARY_PARAM: return mtbdd_apply_unary_param(x, leaf_neg_param, 10);
+    case LEAF_BINARY:      return mtbdd_apply(x, x, leaf_add);
+    default:               return mtbdd_apply_param(x, x, leaf_add_param, 10);
+    }
+}
+static int leaf_variant_value(int variant, int v) {
+    switch (variant) {
+    case LEAF_UNARY:       return -v;
+    case LEAF_UNARY_PARAM: return 10 - v;
+    case LEAF_BINARY:      return 2 * v;
+    default:               return 2 * v + 10;
+    }
+}
+
+#ifdef MTBDDTEST_WRAP_ALLOC
+/* The callbacks allocate with the real malloc, so the allocation that
+ * fail_next_alloc fails is the library's. Values are long in the LONGVAL
+ * domain and int in the CUSTOM domain. */
+static domainTypes g_oom_domain = LONGVAL;
+static long oom_read(void *v) {
+    switch (g_oom_domain) {
+    case LONGVAL: return *(long *)v;
+    case DOUBLEVAL: return (long)*(double *)v;
+    default: return (long)*(int *)v;
+    }
+}
+static void *oom_value(long v) {
+    if (g_oom_domain == LONGVAL) {
+        long *p = (long *)__real_malloc(sizeof *p);
+        *p = v;
+        return p;
+    }
+    if (g_oom_domain == DOUBLEVAL) {
+        double *p = (double *)__real_malloc(sizeof *p);
+        *p = (double)v;
+        return p;
+    }
+    int *p = (int *)__real_malloc(sizeof *p);
+    *p = (int)v;
+    return p;
+}
+/* An apply started from the error handler, at the moment the allocation
+ * fails. Its results are values that already exist, so it needs no memory. */
+static void *oom_same(void *v) { return oom_value(oom_read(v)); }
+static BDD g_oom_nested_arg = 0, g_oom_nested_res = 0;
+static void oom_nested_handler(int e) {
+    g_mtbdd_error = e;
+    if (e == BDD_MEMORY)
+        g_oom_nested_res = mtbdd_apply_unary(g_oom_nested_arg, oom_same);
+}
+/* The results lie above the N values already in the table. */
+static void *oom_unary(void *v) { return oom_value(oom_read(v) + 100000); }
+static void *oom_unary_param(void *v, size_t p) { return oom_value(oom_read(v) + 100000 + (long)p); }
+static void *oom_binary(void *l, void *r) { return oom_value(oom_read(l) + oom_read(r) + 100000); }
+static void *oom_binary_param(void *l, void *r, size_t p) {
+    return oom_value(oom_read(l) + oom_read(r) + 100000 + (long)p);
+}
+static BDD run_oom_variant(int variant, BDD x) {
+    switch (variant) {
+    case LEAF_UNARY:       return mtbdd_apply_unary(x, oom_unary);
+    case LEAF_UNARY_PARAM: return mtbdd_apply_unary_param(x, oom_unary_param, 10);
+    case LEAF_BINARY:      return mtbdd_apply(x, x, oom_binary);
+    default:               return mtbdd_apply_param(x, x, oom_binary_param, 10);
+    }
+}
+static long oom_variant_value(int variant, long v) {
+    switch (variant) {
+    case LEAF_UNARY:       return v + 100000;
+    case LEAF_UNARY_PARAM: return v + 100010;
+    case LEAF_BINARY:      return 2 * v + 100000;
+    default:               return 2 * v + 100010;
+    }
+}
+
+/* The value table is full, so the first new terminal has to grow it. That
+ * allocation fails at the low leaf of a variable. */
+static void check_apply_oom_not_cached(domainTypes domain, int variant) {
+    const int N = INITIAL_TERMINAL_SIZE;
+    std::string label = std::string(domain == LONGVAL ? "LONGVAL " :
+                                    domain == DOUBLEVAL ? "DOUBLEVAL " : "CUSTOM ") +
+                        leaf_variant_name[variant];
+    const char *name = label.c_str();
+    mtbdd_init(3 * N, 1000);
+    bdd_setvarnum(1);
+    SETDOMAIN(domain);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(oom_nested_handler);
+    g_oom_domain = domain;
+    unsigned type = 0;
+    if (domain == CUSTOM) {
+        type = mtbdd_new_terminal_type();
+        mtbdd_register_compare_function(type, int_cmp);
+        mtbdd_register_hash_function(type, int_hash);
+    }
+    std::vector<BDD> t(N);
+    for (int i = 0; i < N; ++i) {
+        long lv = i;
+        double dv = i;
+        void *v = domain == LONGVAL ? (void *)&lv : domain == DOUBLEVAL ? (void *)&dv : box_int(i);
+        t[i] = bdd_addref(mtbdd_maketerminal(v, type));
+    }
+    BDD x = bdd_addref(bdd_makenode(0, t[1], t[2]));
+    g_oom_nested_arg = x;
+    g_oom_nested_res = 0;
+    auto holds = [&](BDD leaf, long v) {
+        return ISTERMINAL(leaf) && oom_read(mtbdd_getTerminalValue(leaf)) == v;
+    };
+
+    fail_next_alloc();
+    BDD bad = run_oom_variant(variant, x);
+    bool reported = alloc_failure_reported();
+    EXPECT_QUIET(reported && bad == 0, "a failed allocation at a leaf fails the whole call");
+    EXPECT_QUIET(g_oom_nested_res == x,
+                 "an apply started from the error handler is not taken for the failed one");
+    g_mtbdd_error = 0;
+    BDD good = run_oom_variant(variant, x);
+    EXPECT_QUIET(good >= 2 && !ISTERMINAL(good) && LEVEL(good) == 0 &&
+                     holds(LOW(good), oom_variant_value(variant, 1)) &&
+                     holds(HIGH(good), oom_variant_value(variant, 2)) && g_mtbdd_error == 0,
+                 "the same call returns the right diagram once memory is available");
+    bdd_error_hook(bdd_default_errhandler);
+    bdd_done();
+}
+#endif
+
+/* A failed leaf used to be cached as bddfalse, together with every node
+ * built above it, so the same call kept returning a wrong diagram after the
+ * cause was gone. */
+static void test_apply_failed_leaf_not_cached() {
+    printf("\n== apply whose leaf result cannot become a terminal ==\n");
+    Fixture f = setup_custom(2);
+    unsigned other = mtbdd_new_terminal_type();
+    mtbdd_register_compare_function(other, int_cmp);
+    mtbdd_register_hash_function(other, int_hash);
+    bdd_error_hook(record_leaf_error);
+
+    auto leaf = [&](int v, unsigned type) { return mtbdd_maketerminal(box_int(v), type); };
+    /* Over variables 0 and 1. Under variable 1 the low leaf has the int
+     * type and the high leaf the other type. */
+    auto tree = [&](int a, int b, int c, int d) {
+        BDD lo = bdd_addref(bdd_makenode(1, leaf(a, f.int_type), leaf(b, other)));
+        BDD hi = bdd_addref(bdd_makenode(1, leaf(c, f.int_type), leaf(d, other)));
+        BDD t = bdd_addref(bdd_makenode(0, lo, hi));
+        bdd_delref(lo);
+        bdd_delref(hi);
+        return t;
+    };
+    BDD in = tree(1, 2, 3, 4);
+    BDD plain = bdd_addref(bdd_makenode(0, leaf(7, f.int_type), leaf(8, f.int_type)));
+
+    for (int variant = 0; variant < LEAF_VARIANTS; ++variant) {
+        auto val = [&](int v) { return leaf_variant_value(variant, v); };
+        BDD want = tree(val(1), val(2), val(3), val(4));
+        BDD plain_want =
+            bdd_addref(bdd_makenode(0, leaf(val(7), f.int_type), leaf(val(8), f.int_type)));
+        std::string name = leaf_variant_name[variant];
+
+        /* Without a compare function, a result of the other type cannot be
+         * made into a terminal. The first such leaf is the second one. */
+        mtbdd_register_compare_function(other, NULL);
+        reset_leaf();
+        const int nodes_before = bdd_getnodenum();
+        BDD bad = run_leaf_variant(variant, in);
+        EXPECT(bad == 0 && g_leaf_errors == 1 && g_leaf_error == BDD_OP && g_leaf_calls == 2,
+               (name + " reports a failed leaf once and does not walk the rest").c_str());
+        EXPECT(bdd_getnodenum() == nodes_before,
+               (name + " builds no node after the failed leaf").c_str());
+        reset_leaf();
+        BDD side = run_leaf_variant(variant, plain);
+        EXPECT(side == plain_want && g_leaf_errors == 0,
+               (name + " on another diagram succeeds right after the failure").c_str());
+
+        mtbdd_register_compare_function(other, int_cmp);
+        reset_leaf();
+        BDD good = run_leaf_variant(variant, in);
+        EXPECT(good == want && g_leaf_errors == 0,
+               (name + " returns the right diagram once the cause is gone").c_str());
+        bdd_delref(want);
+        bdd_delref(plain_want);
+    }
+
+    /* The failing apply marks itself as failed only after the error handler
+     * and the free function have returned: an apply started from either of
+     * them is a call of its own. */
+    BDD plain_neg = bdd_addref(bdd_makenode(0, leaf(-7, f.int_type), leaf(-8, f.int_type)));
+    g_leaf_nested_arg = plain;
+    BDD in2 = tree(11, 12, 13, 14);   /* no result for it is cached yet */
+    for (int variant = 0; variant < LEAF_VARIANTS; ++variant) {
+        auto val = [&](int v) { return leaf_variant_value(variant, v); };
+        BDD want = tree(val(11), val(12), val(13), val(14));
+        std::string name = leaf_variant_name[variant];
+
+        mtbdd_register_compare_function(other, NULL);
+        bdd_error_hook(nesting_leaf_error);
+        reset_leaf();
+        g_leaf_nested_res = 0;
+        BDD bad = run_leaf_variant(variant, in2);
+        bool in_handler = bad == 0 && g_leaf_errors == 1 && g_leaf_nested_res == plain_neg;
+
+        bdd_error_hook(record_leaf_error);
+        mtbdd_register_free_function(other, nesting_freefun);
+        reset_leaf();
+        g_leaf_nested_res = 0;
+        g_leaf_nest_in_free = true;
+        bad = run_leaf_variant(variant, in2);
+        g_leaf_nest_in_free = false;
+        bool in_free = bad == 0 && g_leaf_errors == 1 && g_leaf_nested_res == plain_neg;
+        mtbdd_register_free_function(other, NULL);
+
+        mtbdd_register_compare_function(other, int_cmp);
+        reset_leaf();
+        BDD good = run_leaf_variant(variant, in2);
+        EXPECT(in_handler && in_free && good == want && g_leaf_errors == 0,
+               (name + " keeps an apply from the error handler or the free function apart").c_str());
+        bdd_delref(want);
+    }
+    bdd_delref(plain_neg);
+    bdd_delref(in2);
+
+    /* A callback that returns NULL asks for bddfalse. That is not a
+     * failure: every leaf is visited, and the result is cached. */
+    reset_leaf();
+    BDD n1 = mtbdd_apply(in, in, leaf_null);
+    const int first_calls = g_leaf_calls;
+    BDD n2 = mtbdd_apply(in, in, leaf_null);
+    EXPECT(n1 == 0 && n2 == 0 && g_leaf_errors == 0 && first_calls == 4 && g_leaf_calls == 4,
+           "a NULL result is still bddfalse, without an error, and cached");
+
+    bdd_delref(in);
+    bdd_delref(plain);
+    bdd_error_hook(bdd_default_errhandler);
+    teardown();
+
+#ifdef MTBDDTEST_WRAP_ALLOC
+    const int failed_before = g_failed;
+    for (int variant = 0; variant < LEAF_VARIANTS; ++variant) {
+        check_apply_oom_not_cached(LONGVAL, variant);
+        check_apply_oom_not_cached(DOUBLEVAL, variant);
+        check_apply_oom_not_cached(CUSTOM, variant);
+    }
+    /* One line whether or not the checks ran; the failures are listed above. */
+    EXPECT(g_failed == failed_before, "apply caches nothing after a failed allocation at a leaf");
+#else
+    fprintf(stderr, "SKIP: allocation failures inside apply (needs a linker with --wrap)\n");
+    EXPECT(true, "apply caches nothing after a failed allocation at a leaf");
+#endif
+}
+
+/* ------------------------------------------------------------------------=
  * Tests: GC and value-table growth with live terminals
  * ---------------------------------------------------------------------= */
 
@@ -3452,6 +3753,7 @@ int main() {
     test_terminal_gc_and_growth();
     test_value_table_out_of_memory();
     test_maketerminal_node_limit();
+    test_apply_failed_leaf_not_cached();
     test_setvarnum_failure_keeps_terminals();
     test_guarded_invalid_flags();
     test_ite_level_orders();
