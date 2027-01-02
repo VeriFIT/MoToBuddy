@@ -54,8 +54,8 @@ static void mtbdd_release_temp_value(void *value, mtbdd_terminal_type type)
 /* Why an apply recursion is unwinding, or MTBDD_APPLY_RUNNING when it is not.
  * MTBDD_APPLY_MISMATCH: two terminals of different CUSTOM types met.
  * MTBDD_APPLY_FAILED: a leaf result could not be made into a terminal (no
- * compare function for its type, or mtbdd_maketerminal failed); that error
- * is already reported.
+ * compare function for its type, or mtbdd_maketerminal failed); see
+ * mtbdd_leaf_result for what is reported.
  *
  * While the state is not MTBDD_APPLY_RUNNING the recursion only unwinds: it
  * visits no further pair, builds no node, and caches nothing, so no entry of
@@ -82,8 +82,11 @@ static mtbdd_terminal_type mtbdd_apply_mismatch_l, mtbdd_apply_mismatch_r;
  * terminal, so the buffer is freed; there are no compare functions.
  *
  * A NULL value is the callback's way to ask for bddfalse. Every other
- * bddfalse returned here is a failure: the error is reported and
- * mtbdd_apply_abort is set, so that the caller unwinds without caching. */
+ * result that is not a terminal is a failure: mtbdd_apply_abort is set, so
+ * that the caller unwinds without caching. The error is reported where it
+ * happens, with two exceptions that report nothing new: an earlier error
+ * is still set (bdd_makenode then returns 0), or no terminal domain is set
+ * (mtbdd_maketerminal then returns -1). */
 static BDD mtbdd_leaf_result(void *value, mtbdd_terminal_type type,
                              BDD l, void *valueL, BDD r, void *valueR,
                              int *reused)
@@ -635,7 +638,7 @@ static int mtbdd_apply_types_clash(BDD l, BDD r,
 }
 
 /* Entry-point side: end an unwinding recursion. A mismatch is reported
- * here; a failed leaf was reported where it happened. */
+ * here; a failed leaf is not reported again. */
 static BDD mtbdd_apply_finish(BDD res, const char *who)
 {
    int why = mtbdd_apply_abort;

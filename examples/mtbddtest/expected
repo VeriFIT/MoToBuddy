@@ -353,6 +353,18 @@ PASS: apply_param reports a failed leaf once and does not walk the rest
 PASS: apply_param builds no node after the failed leaf
 PASS: apply_param on another diagram succeeds right after the failure
 PASS: apply_param returns the right diagram once the cause is gone
+Missing custom compare for type 2.
+Missing custom compare for type 2.
+PASS: apply_unary keeps an apply from the error handler or the free function apart
+Missing custom compare for type 2.
+Missing custom compare for type 2.
+PASS: apply_unary_param keeps an apply from the error handler or the free function apart
+Missing custom compare for type 2.
+Missing custom compare for type 2.
+PASS: apply keeps an apply from the error handler or the free function apart
+Missing custom compare for type 2.
+Missing custom compare for type 2.
+PASS: apply_param keeps an apply from the error handler or the free function apart
 PASS: a NULL result is still bddfalse, without an error, and cached
 PASS: apply caches nothing after a failed allocation at a leaf
 
@@ -398,5 +410,5 @@ XFAIL: lockstep_to with descent L from roots above the target terminates
 XFAIL: lockstep_to with descent R from roots above the target terminates
 
 ----------------------------------------
-passed=279 failed=0 xfailed=2
+passed=283 failed=0 xfailed=2
 All tests passed.
