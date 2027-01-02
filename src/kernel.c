@@ -453,6 +453,7 @@ int bdd_setvarnum(int num)
    bddlevel2var[num] = num;
    
    bdd_pairs_resize(oldbddvarnum, bddvarnum);
+   bdd_operator_varchanged();
    
    bdd_enable_reorder();
    

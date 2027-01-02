@@ -315,13 +315,17 @@ int bdd_operator_varresize(int num)
    memset(quantvarset, 0, sizeof(int)*num);
    quantvarsetID = 0;
 
-      /* Satisfying-assignment counts depend on the number of variables
-         (the constants sit at level bddvarnum), so counts cached before
-         the change are wrong after it. Nothing is cached between this
-         call and the change. */
-   BddCache_reset(&misccache);
-
    return 0;
+}
+
+/* Called by bdd_setvarnum once the new variables exist. Satisfying-
+   assignment counts depend on the number of variables (the constants sit
+   at level bddvarnum), so the counts cached so far are wrong now. That
+   includes counts cached while the variables were being added: a GC there
+   calls the user's hook, which may count. */
+void bdd_operator_varchanged(void)
+{
+   BddCache_reset(&misccache);
 }
 
 static void mtbdd_operator_noderesize(void)

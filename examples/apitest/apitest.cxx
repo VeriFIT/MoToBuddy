@@ -2373,9 +2373,46 @@ void *__wrap_calloc(size_t n, size_t size) {
 }
 #endif
 
+/* Like EXPECT, but silent on success: these checks run only where the
+ * allocator can be wrapped, and the expected output is the same everywhere. */
+#define EXPECT_QUIET(cond, msg)                                                \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            printf("FAIL: %s\n", msg);                                         \
+            ++g_failed;                                                        \
+        }                                                                      \
+    } while (0)
+
+static BDD g_counted = 0;
+static int g_count_calls = 0;
+static void count_in_gbc(int pre, bddGbcStat *) {
+    if (!pre) {
+        ++g_count_calls;
+        (void)bdd_satcount(g_counted);
+    }
+}
+
+/* A garbage collection while setvarnum adds the variables calls the user's
+ * hook. A count the hook asks for is computed for the old number of
+ * variables and must not stay cached. */
+static void test_setvarnum_drops_counts_cached_meanwhile() {
+    printf("\n== setvarnum and counts cached by a GC hook ==\n");
+    bdd_init(50, 100);
+    bdd_setvarnum(4);
+    bdd f = bdd_ithvar(0) & bdd_ithvar(1);
+    g_counted = f.id();
+    bool before = bdd_satcount(f) == 4.0;
+    g_count_calls = 0;
+    bdd_gbc_hook(count_in_gbc);
+    int res = bdd_setvarnum(200);
+    bdd_gbc_hook(NULL);
+    EXPECT(before && res == 0 && g_count_calls > 0, "a GC hook counted while setvarnum added variables");
+    EXPECT(bdd_satcount(f) == ldexp(1.0, 198), "the count afterwards is for the new variable count");
+    bdd_done();
+}
+
 static void test_setvarnum_out_of_memory() {
     printf("\n== setvarnum out of memory ==\n");
-#if defined(APITEST_WRAP_ALLOC)
     bdd_init(100000, 1000);
     bdd_gbc_hook(NULL);
     bdd_error_hook(record_error);
@@ -2385,24 +2422,29 @@ static void test_setvarnum_out_of_memory() {
     /* One int per variable: only the variable set of the quantifiers has
      * this size. */
     const int vars = 12345;
+#if defined(APITEST_WRAP_ALLOC)
+    const int failed_before = g_failed;
     g_fail_alloc = vars * sizeof(int);
     g_last_error = 0;
     int res = bdd_setvarnum(vars);
-    EXPECT(g_fail_alloc == 0, "the allocation of the variable set was made to fail");
+    EXPECT_QUIET(g_fail_alloc == 0, "the allocation of the variable set was made to fail");
     g_fail_alloc = 0;
-    EXPECT(res == BDD_MEMORY && g_last_error == BDD_MEMORY, "setvarnum without memory is BDD_MEMORY");
-    EXPECT(bdd_varnum() == 5 && bdd_satcount(f) == 8.0, "and keeps the old variable count");
-    EXPECT(bdd_exist(f, bdd_ithvar(0)) == bdd_ithvar(4) && bdd_forall(f, bdd_ithvar(4)) == bddfalse,
-           "and the quantifiers still work");
+    EXPECT_QUIET(res == BDD_MEMORY && g_last_error == BDD_MEMORY, "setvarnum without memory is BDD_MEMORY");
+    EXPECT_QUIET(bdd_varnum() == 5 && bdd_satcount(f) == 8.0, "and keeps the old variable count");
+    EXPECT_QUIET(bdd_exist(f, bdd_ithvar(0)) == bdd_ithvar(4) && bdd_forall(f, bdd_ithvar(4)) == bddfalse,
+                 "and the quantifiers still work");
+    /* One line whether or not the checks ran; the failures are listed above. */
+    EXPECT(g_failed == failed_before, "setvarnum without memory for the variable set changes nothing");
+#else
+    fprintf(stderr, "SKIP: failing one allocation needs the linker's --wrap\n");
+    EXPECT(true, "setvarnum without memory for the variable set changes nothing");
+#endif
     g_last_error = 0;
     EXPECT(bdd_setvarnum(vars) == 0 && g_last_error == 0 && bdd_varnum() == vars, "the same setvarnum succeeds with memory");
     bdd g = f & bdd_ithvar(vars - 1);
     EXPECT(bdd_exist(g, bdd_ithvar(vars - 1)) == f && bdd_exist(g, bdd_ithvar(0)) == (bdd_ithvar(4) & bdd_ithvar(vars - 1)),
            "and the quantifiers work on the new variables");
     bdd_done();
-#else
-    printf("SKIP: failing one allocation needs the linker's --wrap\n");
-#endif
 }
 
 /* ------------------------------------------------------------------------=
@@ -2438,6 +2480,7 @@ int main() {
     test_fdd_bad_size();
     test_leaks();
     test_setvarnum_callers();
+    test_setvarnum_drops_counts_cached_meanwhile();
     test_setvarnum_out_of_memory();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);

@@ -634,12 +634,13 @@ PASS: load of a file with more variables than the node limit allows is BDD_NODEN
 PASS: domains can be added once the limit is lifted
 PASS: and so can variables
 
+== setvarnum and counts cached by a GC hook ==
+PASS: a GC hook counted while setvarnum added variables
+PASS: the count afterwards is for the new variable count
+
 == setvarnum out of memory ==
-PASS: the allocation of the variable set was made to fail
-PASS: setvarnum without memory is BDD_MEMORY
-PASS: and keeps the old variable count
-PASS: and the quantifiers still work
+PASS: setvarnum without memory for the variable set changes nothing
 PASS: the same setvarnum succeeds with memory
 PASS: and the quantifiers work on the new variables
 
-Summary: 573 passed, 0 failed
+Summary: 572 passed, 0 failed
