@@ -298,20 +298,33 @@ void bdd_operator_reset(void)
 
 
 
-void bdd_operator_varresize(void)
+/* Prepares the operators for num variables. bdd_setvarnum calls this before
+   it adds the variables, so that a failure leaves nothing to undo: the old
+   variable set is kept until the new one exists. */
+int bdd_operator_varresize(int num)
 {
+   int *newset;
+
+   if ((newset=NEW(int,num)) == NULL)
+      return bdd_error(BDD_MEMORY);
+
    if (quantvarset != NULL)
       free(quantvarset);
+   quantvarset = newset;
 
-   if ((quantvarset=NEW(int,bddvarnum)) == NULL)
-      bdd_error(BDD_MEMORY);
-
-   memset(quantvarset, 0, sizeof(int)*bddvarnum);
+   memset(quantvarset, 0, sizeof(int)*num);
    quantvarsetID = 0;
 
-      /* Satisfying-assignment counts depend on the number of variables
-         (the constants sit at level bddvarnum), so counts cached before
-         the change are wrong after it. */
+   return 0;
+}
+
+/* Called by bdd_setvarnum once the new variables exist. Satisfying-
+   assignment counts depend on the number of variables (the constants sit
+   at level bddvarnum), so the counts cached so far are wrong now. That
+   includes counts cached while the variables were being added: a GC there
+   calls the user's hook, which may count. */
+void bdd_operator_varchanged(void)
+{
    BddCache_reset(&misccache);
 }
 

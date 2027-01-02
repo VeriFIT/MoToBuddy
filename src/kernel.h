@@ -292,7 +292,8 @@ extern int   *fdddec2bin(int, int);
 
 extern int    bdd_operator_init(int);
 extern void   bdd_operator_done(void);
-extern void   bdd_operator_varresize(void);
+extern int    bdd_operator_varresize(int);
+extern void   bdd_operator_varchanged(void);
 extern void   bdd_operator_reset(void);
 
 extern int    mtbdd_operator_init(int);

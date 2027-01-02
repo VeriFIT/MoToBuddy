@@ -739,7 +739,8 @@ int bdd_load(FILE *ifile, BDD *root)
       {
          started = true;
          typeR   = true;
-         token = strtok(line, " ");
+            /* The tag ends at a space or at the end of the line. */
+         token = strtok(line, " \r\n");
          if(!strcmp(token, "@BDD"))
          {
             type = 1; // TODO add enum/define of types
@@ -857,8 +858,8 @@ int bdd_load(FILE *ifile, BDD *root)
          return 0;
    }
 
-   if (vnum > bddvarnum)
-      bdd_setvarnum(vnum);
+   if (vnum > bddvarnum  &&  (n=bdd_setvarnum(vnum)) < 0)
+      return n;
 
    if (lh_nodenum < 1)   /* "%Nodes 0" on a non-constant BDD */
       lh_nodenum = 1;
@@ -876,6 +877,13 @@ int bdd_load(FILE *ifile, BDD *root)
    lh_freepos = 0;
 
    tmproot = bdd_loaddata(ifile);
+
+      /* The table of unresolved nodes is only needed while one file is
+         read; the next load starts with a new one of the initial size. */
+   free(un_nodes);
+   un_nodes = NULL;
+   unresolved = 0;
+   unresolved_size = LH_INIT_VALUE;
 
    for (n=0 ; n<lh_nodenum ; n++)
       bdd_delref(lh_table[n].data);
@@ -966,7 +974,10 @@ static int bdd_loaddata(FILE *ifile)
       {
          continue;
       }
-      if (sscanf(line,"%d[%d] %d %d", &key, &var, &low, &high) != 4  ||  var < 0)
+         /* A node on a variable that does not exist cannot be built,
+            neither here nor later as an unresolved node. */
+      if (sscanf(line,"%d[%d] %d %d", &key, &var, &low, &high) != 4  ||
+          var < 0  ||  var >= bddvarnum)
       {
          free(line);
          return bdd_error(BDD_FORMAT);

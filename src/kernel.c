@@ -352,7 +352,7 @@ ALSO    {* bdd\_ithvar, bdd\_varnum, bdd\_extvarnum *}
 */
 int bdd_setvarnum(int num)
 {
-   int bdv, n;
+   int bdv, n, err;
    int oldbddvarnum = bddvarnum;
 
       /* The node table does not exist yet; building the variable nodes
@@ -361,10 +361,7 @@ int bdd_setvarnum(int num)
       return bdd_error(BDD_RUNNING);
 
    if (num < 1  ||  num >= MAXVAR)
-   {
-      bdd_error(BDD_RANGE);
-      return bddfalse;
-   }
+      return bdd_error(BDD_RANGE);
 
    if (num < bddvarnum)
       return bdd_error(BDD_DECVNUM);
@@ -418,6 +415,12 @@ int bdd_setvarnum(int num)
       bddrefstackend = bddrefstack + refstack_slots;
    }
 
+      /* Done while the variable count and the nodes are still unchanged,
+         so a failure needs no undoing. The tables above are already
+         larger, which does no harm. */
+   if ((err=bdd_operator_varresize(num)) < 0)
+      return err;
+
    bdd_disable_reorder();
    for(bdv=bddvarnum ; bddvarnum < num; bddvarnum++)
    {
@@ -450,7 +453,7 @@ int bdd_setvarnum(int num)
    bddlevel2var[num] = num;
    
    bdd_pairs_resize(oldbddvarnum, bddvarnum);
-   bdd_operator_varresize();
+   bdd_operator_varchanged();
    
    bdd_enable_reorder();
    
@@ -471,11 +474,13 @@ ALSO    {* bdd\_setvarnum, bdd\_ithvar, bdd\_nithvar *}
 int bdd_extvarnum(int num)
 {
    int start = bddvarnum;
+   int err;
    
    if (num < 0  ||  num > 0x3FFFFFFF)
       return bdd_error(BDD_RANGE);
 
-   bdd_setvarnum(bddvarnum+num);
+   if ((err=bdd_setvarnum(bddvarnum+num)) < 0)
+      return err;
    return start;
 }
 
@@ -642,13 +647,15 @@ DESCR {* This function sets the maximal number of bdd nodes the package may
 	 handler being called until some nodes are deallocated.
 	 A value of 0 is interpreted as an unlimited amount.
 	 It is {\em not} possible to specify
-	 fewer nodes than there has already been allocated. *}
+	 fewer nodes than there has already been allocated. A limit equal
+	 to the current size of the nodetable is allowed and keeps the
+	 table from growing. *}
 RETURN {* The old threshold on succes, otherwise a negative error code. *}
 ALSO   {* bdd\_setmaxincrease, bdd\_setminfreenodes *}
 */
 int bdd_setmaxnodenum(int size)
 {
-   if (size > bddnodesize  ||  size == 0)
+   if (size >= bddnodesize  ||  size == 0)
    {
       int old = bddmaxnodesize;
       bddmaxnodesize = size;
@@ -871,6 +878,10 @@ DESCR   {* Converts a negative error code {\tt errorcode} to a descriptive
 RETURN  {* An error description string if {\tt e} is known, otherwise {\tt NULL}. *}
 ALSO    {* bdd\_err\_hook *}
 */
+   /* BDD_ERRNUM is the size of the string table, not the number of error
+      codes: it has been larger than that since BuDDy 2.4. The entries
+      without a string are NULL, so the codes up to -BDD_ERRNUM that are not
+      defined are unknown as well. */
 const char *bdd_errstring(int e)
 {
    e = abs(e);
@@ -882,7 +893,13 @@ const char *bdd_errstring(int e)
 
 void bdd_default_errhandler(int e)
 {
-   fprintf(stderr, "BD error: %s\n", bdd_errstring(e));
+   const char *msg = bdd_errstring(e);
+
+      /* A code without a string can come from a caller of bdd_error. */
+   if (msg != NULL)
+      fprintf(stderr, "BD error: %s\n", msg);
+   else
+      fprintf(stderr, "BD error: Unknown error code %d\n", e);
    exit(abs(e));
 }
 
@@ -1568,8 +1585,11 @@ DESCR   {* Scans a variable set {\tt r} and copies the stored variables into
 	   the address of an integer pointer where the array is stored and
 	   {\tt n} is a pointer to an integer where the number of elements
 	   are stored. It is the users responsibility to make sure the
-	   array is deallocated by a call to {\tt free(v)}. The numbers
-	   returned are guaranteed to be in ascending order. *}
+	   array is deallocated by a call to {\tt free(v)}. The variables
+	   are listed in the order of their levels, from the top of the
+	   current variable order downwards. That is ascending order of
+	   the variable numbers only as long as the variables have not
+	   been reordered. *}
 ALSO    {* bdd\_makeset *}
 RETURN  {* Zero on success, otherwise a negative error code. *}
 */

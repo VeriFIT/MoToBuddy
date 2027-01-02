@@ -700,7 +700,8 @@ static void test_bvec() {
     }
 
     /* Oracle: every arithmetic and relational result agrees with integers
-     * modulo 8 for every pair of assignments. */
+     * modulo 8 for every pair of assignments. A product has twice the
+     * width of its operands, so only the low three bits are compared. */
     bvec sum = x + y, diff = x - y, prod = x * y, triple = x * 3;
     bvec shl1 = x << 1, shr1 = x >> 1, shl = x << y, shr = x >> y;
     bvec qf, rf, qv, rv;
@@ -714,7 +715,7 @@ static void test_bvec() {
         for (int yv = 0; yv < 8; ++yv) {
             bdd cube = bv_assign(0, xv) & bv_assign(1, yv);
             auto is = [&](const bvec &v, int value) {
-                return eval_under(v == bvec_con(3, value), cube) == bddtrue;
+                return eval_under(bvec_coerce(3, v) == bvec_con(3, value), cube) == bddtrue;
             };
             auto truth = [&](const bdd &rel, bool expect) {
                 return eval_under(rel, cube) == (expect ? bddtrue : bddfalse);
@@ -1338,8 +1339,11 @@ static void test_kernel_limits() {
     g_last_error = 0;
     EXPECT(bdd_init(1000, 100) == BDD_RUNNING && g_last_error == BDD_RUNNING, "bdd_init twice is BDD_RUNNING");
     g_last_error = 0;
-    bdd_setvarnum(0);
-    EXPECT(g_last_error == BDD_RANGE && bdd_varnum() == 20, "setvarnum(0) is BDD_RANGE");
+    EXPECT(bdd_setvarnum(0) == BDD_RANGE && g_last_error == BDD_RANGE && bdd_varnum() == 20,
+           "setvarnum(0) is BDD_RANGE");
+    g_last_error = 0;
+    EXPECT(bdd_setvarnum(1 << 30) == BDD_RANGE && g_last_error == BDD_RANGE && bdd_varnum() == 20,
+           "setvarnum above the variable limit is BDD_RANGE");
     EXPECT(bdd_setvarnum(20) == 0 && bdd_varnum() == 20, "setvarnum to the current count is a no-op");
     EXPECT(bdd_extvarnum(-1) == BDD_RANGE, "extvarnum(-1) is BDD_RANGE");
     EXPECT(bdd_setmaxincrease(-1) == BDD_SIZE, "setmaxincrease(-1) is BDD_SIZE");
@@ -1385,6 +1389,26 @@ static void test_kernel_limits() {
     }
     bdd_done();
 
+    /* A limit equal to the current table size is accepted (#54) and stops
+     * the table from growing; one node fewer is BDD_NODES. */
+    bdd_init(100, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(20);
+    int alloc = bdd_getallocnum();
+    g_last_error = 0;
+    EXPECT(bdd_setmaxnodenum(alloc - 1) == BDD_NODES && g_last_error == BDD_NODES,
+           "a node limit below the table size is BDD_NODES");
+    g_last_error = 0;
+    EXPECT(bdd_setmaxnodenum(alloc) == 0 && g_last_error == 0, "a node limit equal to the table size is accepted");
+    {
+        bdd big = equality(10, 0, 10, false);
+        EXPECT(g_last_error == BDD_NODENUM && bdd_getallocnum() == alloc, "and the table does not grow beyond it");
+    }
+    bdd_clear_error();
+    EXPECT(bdd_setmaxnodenum(0) == alloc, "and it is returned as the old limit");
+    bdd_done();
+
     /* A node limit that is already reached while creating the variables. */
     bdd_init(100, 100);
     bdd_gbc_hook(NULL);
@@ -1401,16 +1425,29 @@ static void test_kernel_limits() {
 
 #if !defined(_WIN32)
     /* The default error handler prints the message and exits with the
-     * error number; run it in a child process. */
-    int pipefd[2];
-    if (pipe(pipefd) == 0) {
+     * error number; run it in a child process. A code without a message
+     * (#73) is printed as a number. */
+    const struct {
+        int code;
+        std::string msg;
+        const char *exits, *prints;
+    } handled[] = {
+        {BDD_VAR, std::string("BD error: ") + bdd_errstring(BDD_VAR) + "\n",
+         "default error handler exits with the error number", "default error handler prints the message on stderr"},
+        {-99, "BD error: Unknown error code -99\n", "default error handler exits with an unknown error number",
+         "default error handler prints an unknown error number on stderr"},
+    };
+    for (const auto &h : handled) {
+        int pipefd[2];
+        if (pipe(pipefd) != 0)
+            continue;
         fflush(stdout);
         fflush(stderr);
         pid_t pid = fork();
         if (pid == 0) {
             close(pipefd[0]);
             dup2(pipefd[1], 2);
-            bdd_default_errhandler(BDD_VAR);
+            bdd_default_errhandler(h.code);
             _exit(99);
         }
         close(pipefd[1]);
@@ -1422,12 +1459,10 @@ static void test_kernel_limits() {
         close(pipefd[0]);
         int status = 0;
         waitpid(pid, &status, 0);
-        EXPECT(WIFEXITED(status) && WEXITSTATUS(status) == -BDD_VAR,
-               "default error handler exits with the error number");
+        EXPECT(WIFEXITED(status) && WEXITSTATUS(status) == -h.code, h.exits);
         /* Compare only the start: a coverage build appends its own
          * messages when the child writes its profile at exit. */
-        std::string msg = std::string("BD error: ") + bdd_errstring(BDD_VAR) + "\n";
-        EXPECT(err.compare(0, msg.size(), msg) == 0, "default error handler prints the message on stderr");
+        EXPECT(err.compare(0, h.msg.size(), h.msg) == 0, h.prints);
     }
 #endif
 }
@@ -1610,11 +1645,9 @@ static void test_reorder_extras() {
     bdd_setvarorder(order);
     int *sv = NULL, sn = 0;
     bdd_scanset(bdd_ithvar(0) & bdd_ithvar(1) & bdd_ithvar(2), sv, sn);
-    /* bdd_scanset documents ascending order but returns level order (#54),
-     * so only the set itself is checked. */
-    EXPECT(sn == 3 && sv[0] + sv[1] + sv[2] == 3 && sv[0] * sv[1] * sv[2] == 0 &&
-               sv[0] != sv[1] && sv[1] != sv[2] && sv[0] != sv[2],
-           "scanset lists the variables of the set");
+    /* bdd_scanset lists the variables in level order, which is descending
+     * here. */
+    EXPECT(sn == 3 && sv[0] == 2 && sv[1] == 1 && sv[2] == 0, "scanset lists the variables of the set in level order");
     free(sv);
     int b012 = bdd_addvarblock(bdd_ithvar(0) & bdd_ithvar(1) & bdd_ithvar(2), BDD_REORDER_FREE);
     EXPECT(b012 >= 0, "addvarblock with the variables in reverse order");
@@ -1970,9 +2003,19 @@ static void test_bvec_extras() {
     g_last_error = 0;
     EXPECT((v < w3) == bddfalse && g_last_error == BVEC_SIZE, "lth with mismatched widths is BVEC_SIZE");
     g_last_error = 0;
-    bdd lte = (v <= w3);
-    EXPECT(g_last_error == BVEC_SIZE, "lte with mismatched widths is BVEC_SIZE");
-    (void)lte;
+    EXPECT((v <= w3) == bddfalse && g_last_error == BVEC_SIZE, "lte with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v > w3) == bddfalse && g_last_error == BVEC_SIZE, "gth with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v >= w3) == bddfalse && g_last_error == BVEC_SIZE, "gte with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v == w3) == bddfalse && g_last_error == BVEC_SIZE, "equ with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v != w3) == bddfalse && g_last_error == BVEC_SIZE, "neq with mismatched widths is BVEC_SIZE");
+    g_last_error = 0;
+    EXPECT((v > v) == bddfalse && (v >= v) == bddtrue && (v != v) == bddfalse && (v == v) == bddtrue &&
+               (e > v) == bddtrue && (e >= v) == bddtrue && (e != v) == bddtrue && g_last_error == 0,
+           "comparisons of equal widths or with an empty vector are unchanged");
     bvec q, r;
     EXPECT(bvec_div(v, w3, q, r) == BVEC_SIZE, "div with mismatched widths is BVEC_SIZE");
     EXPECT(bvec_div(e, e, q, r) == BVEC_SIZE, "div of empty vectors is BVEC_SIZE");
@@ -2020,6 +2063,12 @@ static void test_load_headers() {
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 0\n%Root 7\n%Ordering 0 1 2\n7[2] 1 0\n", r) == 0 &&
                r == bdd_nithvar(2),
            "%Nodes 0 on a non-constant BDD still loads");
+    /* The tag is not used yet, so any of these loads. */
+    for (const char *tag : {"@BDD\n", "@BDD\r\n", "@BDD extra\n", "@OTHER\n", "@\n"}) {
+        std::string file = std::string(tag) + "%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[1] 0 1\n";
+        r = bddfalse;
+        EXPECT(load_text(file.c_str(), r) == 0 && r == bdd_ithvar(1), "a file loads whatever its tag line is");
+    }
     EXPECT(load_text("@BDD\n%Name ", r) == BDD_FORMAT, "%Name without a value is BDD_FORMAT");
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes ", r) == BDD_FORMAT, "%Nodes without a value is BDD_FORMAT");
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root x\n", r) == BDD_FORMAT, "a bad %Root is BDD_FORMAT");
@@ -2030,6 +2079,18 @@ static void test_load_headers() {
     EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[-1] 0 1\n", r) == BDD_FORMAT,
            "a negative variable in a node line is BDD_FORMAT");
     EXPECT(r == bddfalse, "a load that fails in the node section leaves the root false");
+    r = bddtrue;
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[3] 0 1\n", r) == BDD_FORMAT &&
+               g_last_error == BDD_FORMAT && r == bddfalse,
+           "a variable beyond the variable count in a node line is BDD_FORMAT");
+    r = bddtrue;
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 7\n%Ordering 0 1 2\n7[3] 0 6\n6[1] 0 1\n", r) ==
+                   BDD_FORMAT &&
+               g_last_error == BDD_FORMAT && r == bddfalse,
+           "also in a node that refers to a later one");
+    EXPECT(load_text("@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 7\n%Ordering 0 1 2\n7[2] 0 1\n", r) == 0 &&
+               r == bdd_ithvar(2),
+           "the last variable is accepted");
 
     /* A chain of 900 nodes listed root first: every node refers to one not
      * yet seen, so the table of unresolved nodes has to grow. */
@@ -2190,11 +2251,199 @@ static void test_leaks() {
         {"@BDD\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\n5[0] 0 1\n", BDD_FORMAT, "load without %Name does not leak"},
         {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\nbad\n", BDD_FORMAT, "load with a bad node line does not leak"},
         {"@BDD\n%Name g\n%Vars 3\n%Nodes 1\n%Root 5\n%Ordering 0 1 2\n5[-1] 0 1\n", BDD_FORMAT, "load with a negative variable does not leak"},
+        {"@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n4[1] 0 1\n5[7] 0 4\n", BDD_FORMAT, "load with a variable out of range does not leak"},
     };
     for (const auto &l : loads) {
         bdd r;
         EXPECT(!leaks([&] { res = load_text(l.text, r); }) && res == l.res, l.msg);
     }
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * Callers of bdd_setvarnum pass its failure on (#67)
+ * ---------------------------------------------------------------------= */
+
+static void test_setvarnum_callers() {
+    printf("\n== callers of a failing setvarnum ==\n");
+    bdd_init(500, 100);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(2);
+    bdd_setmaxnodenum(bdd_getallocnum() + 1); /* no room for many more variables */
+
+    g_last_error = 0;
+    EXPECT(bdd_extvarnum(1000) == BDD_NODENUM && g_last_error == BDD_NODENUM && bdd_varnum() == 2,
+           "extvarnum beyond the node limit is BDD_NODENUM");
+    bdd_clear_error();
+
+    int big[20];
+    for (int i = 0; i < 20; ++i)
+        big[i] = 1 << 29; /* 20 * 29 BDD variables */
+    g_last_error = 0;
+    EXPECT(fdd_extdomain(big, 20) == BDD_NODENUM && g_last_error == BDD_NODENUM,
+           "fdd_extdomain beyond the node limit is BDD_NODENUM");
+    EXPECT(fdd_domainnum() == 0 && bdd_varnum() == 2, "and adds no domain and no variable");
+    bdd_clear_error();
+    int res = 0;
+    EXPECT(!leaks([&] {
+               res = fdd_extdomain(big, 20);
+               bdd_clear_error();
+           }) && res == BDD_NODENUM,
+           "and does not leak");
+
+    bdd r = bddtrue;
+    std::string file = "@BDD\n%Name g\n%Vars 1000\n%Nodes 1\n%Root 5\n%Ordering";
+    for (int i = 0; i < 1000; ++i)
+        file += " " + std::to_string(i);
+    file += "\n5[0] 0 1\n";
+    EXPECT(load_text(file.c_str(), r) == BDD_NODENUM && r == bddfalse && bdd_varnum() == 2,
+           "load of a file with more variables than the node limit allows is BDD_NODENUM");
+    bdd_clear_error();
+
+    bdd_setmaxnodenum(0);
+    int small[2] = {4, 8};
+    EXPECT(fdd_extdomain(small, 2) == 0 && fdd_domainnum() == 2 && fdd_varnum(1) == 3 && bdd_varnum() == 5,
+           "domains can be added once the limit is lifted");
+    EXPECT(bdd_extvarnum(3) == 5 && bdd_varnum() == 8, "and so can variables");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * bdd_load frees its table of unresolved nodes (#74)
+ * ---------------------------------------------------------------------= */
+
+/* The table used to be allocated by the first load that met a forward
+ * reference and kept for good, so this has to be the first such load of the
+ * process: main runs it before the other tests. */
+static void test_load_frees_unresolved() {
+    printf("\n== load frees the unresolved nodes ==\n");
+    bdd_init(10000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(3);
+    const char *ordered = "@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n4[1] 0 1\n5[0] 0 4\n";
+    const char *forward = "@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n5[0] 0 4\n4[1] 0 1\n";
+    const char *unresolvable = "@BDD\n%Name g\n%Vars 3\n%Nodes 2\n%Root 5\n%Ordering 0 1 2\n5[0] 0 4\n";
+    bdd r, both = bdd_ithvar(0) & bdd_ithvar(1);
+    EXPECT(load_text(ordered, r) == 0 && r == both, "load of nodes listed children first");
+    /* As in leaks(): only glibc can tell, elsewhere the answer is no. */
+    bool kept = false;
+#if defined(APITEST_HAVE_MALLINFO2)
+    size_t before = mallinfo2().uordblks;
+#endif
+    int fwd = load_text(forward, r);
+    bool fwd_ok = fwd == 0 && r == both;
+    int bad = load_text(unresolvable, r);
+#if defined(APITEST_HAVE_MALLINFO2)
+    kept = mallinfo2().uordblks >= before + 1000;
+#endif
+    EXPECT(!kept, "loads with a forward reference leave no memory allocated");
+    EXPECT(fwd_ok, "load of a node that refers to a later one");
+    EXPECT(bad == BDD_FORMAT && r == bddfalse, "a node that is never defined is BDD_FORMAT");
+    EXPECT(load_text(forward, r) == 0 && r == both, "a forward reference loads again after a failed load");
+    bdd_done();
+}
+
+/* ------------------------------------------------------------------------=
+ * bdd_setvarnum when the operators' variable set cannot be allocated (#72)
+ * ---------------------------------------------------------------------= */
+
+#if defined(APITEST_WRAP_ALLOC)
+/* The linker's --wrap sends the library's malloc and calloc calls here. The
+ * next allocation of exactly g_fail_alloc bytes fails, if that is not 0. */
+static size_t g_fail_alloc = 0;
+extern "C" {
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t n, size_t size);
+void *__wrap_malloc(size_t size) {
+    if (g_fail_alloc != 0 && size == g_fail_alloc) {
+        g_fail_alloc = 0;
+        return NULL;
+    }
+    return __real_malloc(size);
+}
+void *__wrap_calloc(size_t n, size_t size) {
+    if (g_fail_alloc != 0 && n * size == g_fail_alloc) {
+        g_fail_alloc = 0;
+        return NULL;
+    }
+    return __real_calloc(n, size);
+}
+}
+#endif
+
+/* Like EXPECT, but silent on success: these checks run only where the
+ * allocator can be wrapped, and the expected output is the same everywhere. */
+#define EXPECT_QUIET(cond, msg)                                                \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            printf("FAIL: %s\n", msg);                                         \
+            ++g_failed;                                                        \
+        }                                                                      \
+    } while (0)
+
+static BDD g_counted = 0;
+static int g_count_calls = 0;
+static void count_in_gbc(int pre, bddGbcStat *) {
+    if (!pre) {
+        ++g_count_calls;
+        (void)bdd_satcount(g_counted);
+    }
+}
+
+/* A garbage collection while setvarnum adds the variables calls the user's
+ * hook. A count the hook asks for is computed for the old number of
+ * variables and must not stay cached. */
+static void test_setvarnum_drops_counts_cached_meanwhile() {
+    printf("\n== setvarnum and counts cached by a GC hook ==\n");
+    bdd_init(50, 100);
+    bdd_setvarnum(4);
+    bdd f = bdd_ithvar(0) & bdd_ithvar(1);
+    g_counted = f.id();
+    bool before = bdd_satcount(f) == 4.0;
+    g_count_calls = 0;
+    bdd_gbc_hook(count_in_gbc);
+    int res = bdd_setvarnum(200);
+    bdd_gbc_hook(NULL);
+    EXPECT(before && res == 0 && g_count_calls > 0, "a GC hook counted while setvarnum added variables");
+    EXPECT(bdd_satcount(f) == ldexp(1.0, 198), "the count afterwards is for the new variable count");
+    bdd_done();
+}
+
+static void test_setvarnum_out_of_memory() {
+    printf("\n== setvarnum out of memory ==\n");
+    bdd_init(100000, 1000);
+    bdd_gbc_hook(NULL);
+    bdd_error_hook(record_error);
+    bdd_setvarnum(5);
+    bdd f = bdd_ithvar(0) & bdd_ithvar(4);
+
+    /* One int per variable: only the variable set of the quantifiers has
+     * this size. */
+    const int vars = 12345;
+#if defined(APITEST_WRAP_ALLOC)
+    const int failed_before = g_failed;
+    g_fail_alloc = vars * sizeof(int);
+    g_last_error = 0;
+    int res = bdd_setvarnum(vars);
+    EXPECT_QUIET(g_fail_alloc == 0, "the allocation of the variable set was made to fail");
+    g_fail_alloc = 0;
+    EXPECT_QUIET(res == BDD_MEMORY && g_last_error == BDD_MEMORY, "setvarnum without memory is BDD_MEMORY");
+    EXPECT_QUIET(bdd_varnum() == 5 && bdd_satcount(f) == 8.0, "and keeps the old variable count");
+    EXPECT_QUIET(bdd_exist(f, bdd_ithvar(0)) == bdd_ithvar(4) && bdd_forall(f, bdd_ithvar(4)) == bddfalse,
+                 "and the quantifiers still work");
+    /* One line whether or not the checks ran; the failures are listed above. */
+    EXPECT(g_failed == failed_before, "setvarnum without memory for the variable set changes nothing");
+#else
+    fprintf(stderr, "SKIP: failing one allocation needs the linker's --wrap\n");
+    EXPECT(true, "setvarnum without memory for the variable set changes nothing");
+#endif
+    g_last_error = 0;
+    EXPECT(bdd_setvarnum(vars) == 0 && g_last_error == 0 && bdd_varnum() == vars, "the same setvarnum succeeds with memory");
+    bdd g = f & bdd_ithvar(vars - 1);
+    EXPECT(bdd_exist(g, bdd_ithvar(vars - 1)) == f && bdd_exist(g, bdd_ithvar(0)) == (bdd_ithvar(4) & bdd_ithvar(vars - 1)),
+           "and the quantifiers work on the new variables");
     bdd_done();
 }
 
@@ -2205,6 +2454,7 @@ static void test_leaks() {
 int main() {
     printf("MoToBuddy BDD API test suite\n");
 
+    test_load_frees_unresolved(); /* has to come first, see there */
     test_kernel();
     test_operators();
     test_reorder();
@@ -2229,6 +2479,9 @@ int main() {
     test_setvarnum_reorder();
     test_fdd_bad_size();
     test_leaks();
+    test_setvarnum_callers();
+    test_setvarnum_drops_counts_cached_meanwhile();
+    test_setvarnum_out_of_memory();
 
     printf("\nSummary: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

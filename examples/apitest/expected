@@ -1,5 +1,12 @@
 MoToBuddy BDD API test suite
 
+== load frees the unresolved nodes ==
+PASS: load of nodes listed children first
+PASS: loads with a forward reference leave no memory allocated
+PASS: load of a node that refers to a later one
+PASS: a node that is never defined is BDD_FORMAT
+PASS: a forward reference loads again after a failed load
+
 == kernel ==
 PASS: not running before bdd_init
 PASS: running after bdd_init
@@ -386,6 +393,7 @@ PASS: fdd_fprintset without a session prints nothing
 == kernel limits ==
 PASS: bdd_init twice is BDD_RUNNING
 PASS: setvarnum(0) is BDD_RANGE
+PASS: setvarnum above the variable limit is BDD_RANGE
 PASS: setvarnum to the current count is a no-op
 PASS: extvarnum(-1) is BDD_RANGE
 PASS: setmaxincrease(-1) is BDD_SIZE
@@ -399,11 +407,17 @@ PASS: lifting the node limit
 PASS: after clear_error the same function builds
 PASS: a generous node limit
 PASS: sifting under a node limit finds the interleaved order
+PASS: a node limit below the table size is BDD_NODES
+PASS: a node limit equal to the table size is accepted
+PASS: and the table does not grow beyond it
+PASS: and it is returned as the old limit
 PASS: setvarnum beyond the node limit fails and keeps the old count
 PASS: setvarnum succeeds once the limit is lifted
 PASS: reorder_gain before any reordering is 0
 PASS: default error handler exits with the error number
 PASS: default error handler prints the message on stderr
+PASS: default error handler exits with an unknown error number
+PASS: default error handler prints an unknown error number on stderr
 
 == operations restarted by automatic reordering ==
 PASS: restrict restarted after an automatic reordering
@@ -439,7 +453,7 @@ PASS: var2level out of range is BDD_VAR
 PASS: level2var out of range is BDD_VAR
 PASS: swapping a variable with itself is a no-op
 PASS: addvarblock over variables that are not adjacent in the order is BDD_VARBLK
-PASS: scanset lists the variables of the set
+PASS: scanset lists the variables of the set in level order
 PASS: addvarblock with the variables in reverse order
 PASS: addvarblock of the empty set is BDD_VARBLK
 PASS: addvarblock of an invalid BDD is BDD_ILLBDD
@@ -545,6 +559,11 @@ PASS: sub with mismatched widths is BVEC_SIZE
 PASS: ite with mismatched widths is BVEC_SIZE
 PASS: lth with mismatched widths is BVEC_SIZE
 PASS: lte with mismatched widths is BVEC_SIZE
+PASS: gth with mismatched widths is BVEC_SIZE
+PASS: gte with mismatched widths is BVEC_SIZE
+PASS: equ with mismatched widths is BVEC_SIZE
+PASS: neq with mismatched widths is BVEC_SIZE
+PASS: comparisons of equal widths or with an empty vector are unchanged
 PASS: div with mismatched widths is BVEC_SIZE
 PASS: div of empty vectors is BVEC_SIZE
 PASS: shlfixed by -1 is BVEC_SHIFT
@@ -556,6 +575,11 @@ PASS: bvec_val of a non-constant vector is 0
 == load headers ==
 PASS: lines before @, comments and stray lines in the header are skipped
 PASS: %Nodes 0 on a non-constant BDD still loads
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
+PASS: a file loads whatever its tag line is
 PASS: %Name without a value is BDD_FORMAT
 PASS: %Nodes without a value is BDD_FORMAT
 PASS: a bad %Root is BDD_FORMAT
@@ -563,6 +587,9 @@ PASS: a short %Ordering is BDD_FORMAT
 PASS: a bad %Ordering entry is BDD_FORMAT
 PASS: a negative variable in a node line is BDD_FORMAT
 PASS: a load that fails in the node section leaves the root false
+PASS: a variable beyond the variable count in a node line is BDD_FORMAT
+PASS: also in a node that refers to a later one
+PASS: the last variable is accepted
 PASS: 900 forward references are resolved
 
 == setvarnum and automatic reordering ==
@@ -596,5 +623,24 @@ PASS: load with a short %Ordering does not leak
 PASS: load without %Name does not leak
 PASS: load with a bad node line does not leak
 PASS: load with a negative variable does not leak
+PASS: load with a variable out of range does not leak
 
-Summary: 534 passed, 0 failed
+== callers of a failing setvarnum ==
+PASS: extvarnum beyond the node limit is BDD_NODENUM
+PASS: fdd_extdomain beyond the node limit is BDD_NODENUM
+PASS: and adds no domain and no variable
+PASS: and does not leak
+PASS: load of a file with more variables than the node limit allows is BDD_NODENUM
+PASS: domains can be added once the limit is lifted
+PASS: and so can variables
+
+== setvarnum and counts cached by a GC hook ==
+PASS: a GC hook counted while setvarnum added variables
+PASS: the count afterwards is for the new variable count
+
+== setvarnum out of memory ==
+PASS: setvarnum without memory for the variable set changes nothing
+PASS: the same setvarnum succeeds with memory
+PASS: and the quantifiers work on the new variables
+
+Summary: 572 passed, 0 failed

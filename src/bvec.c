@@ -1173,7 +1173,8 @@ SHORT   {* calculates the truth value of $x < y$ *}
 PROTO   {* bdd bvec_lth(bvec l, bvec r) *}
 DESCR   {* Returns the BDD representing {\tt l < r}
            ({\em not} reference counted). Both vectors must have the
-	   same number of bits. *}
+	   same number of bits; if two non-empty vectors do not,
+	   {\tt BVEC\_SIZE} is reported and the result is {\tt bddfalse}. *}
 ALSO    {* bvec\_lte, bvec\_gth, bvec\_gte, bvec\_equ, bvec\_neq *}
 */
 bdd bvec_lth(bvec l, bvec r)
@@ -1217,7 +1218,8 @@ SHORT   {* calculates the truth value of $x \leq y$ *}
 PROTO   {* bdd bvec_lte(bvec l, bvec r) *}
 DESCR   {* Returns the BDD representing {\tt l}$\leq${\tt r}
            ({\em not} reference counted). Both vectors must have the
-	   same number of bits. *}
+	   same number of bits; if two non-empty vectors do not,
+	   {\tt BVEC\_SIZE} is reported and the result is {\tt bddfalse}. *}
 ALSO    {* bvec\_lth, bvec\_gth, bvec\_gte, bvec\_equ, bvec\_neq *}
 */
 bdd bvec_lte(bvec l, bvec r)
@@ -1231,7 +1233,7 @@ bdd bvec_lte(bvec l, bvec r)
    if (l.bitnum != r.bitnum)
    {
       bdd_error(BVEC_SIZE);
-      return p;
+      return bddfalse;
    }
    
    for (n=0 ; n<l.bitnum ; n++)
@@ -1261,13 +1263,24 @@ SHORT   {* calculates the truth value of $x > y$ *}
 PROTO   {* bdd bvec_gth(bvec l, bvec r) *}
 DESCR   {* Returns the BDD representing {\tt l > r}
            ({\em not} reference counted). Both vectors must have the
-	   same number of bits. *}
+	   same number of bits; if two non-empty vectors do not,
+	   {\tt BVEC\_SIZE} is reported and the result is {\tt bddfalse}. *}
 ALSO    {* bvec\_lth, bvec\_lte, bvec\_gte, bvec\_equ, bvec\_neq *}
 */
 bdd bvec_gth(bvec l, bvec r)
 {
-   BDD tmp = bdd_addref( bvec_lte(l,r) );
-   BDD p = bdd_not(tmp);
+   BDD tmp, p;
+
+      /* Checked here as well: the negation below would turn the bddfalse
+         that bvec_lte returns for the mismatch into bddtrue. */
+   if (l.bitnum != 0  &&  r.bitnum != 0  &&  l.bitnum != r.bitnum)
+   {
+      bdd_error(BVEC_SIZE);
+      return bddfalse;
+   }
+
+   tmp = bdd_addref( bvec_lte(l,r) );
+   p = bdd_not(tmp);
    bdd_delref(tmp);
    return p;
 }
@@ -1280,13 +1293,24 @@ SHORT   {* calculates the truth value of $x \geq y$ *}
 PROTO   {* bdd bvec_gte(bvec l, bvec r) *}
 DESCR   {* Returns the BDD representing {\tt l}$\geq${\tt r}
            ({\em not} reference counted). Both vectors must have the
-	   same number of bits. *}
+	   same number of bits; if two non-empty vectors do not,
+	   {\tt BVEC\_SIZE} is reported and the result is {\tt bddfalse}. *}
 ALSO    {* bvec\_lth, bvec\_gth, bvec\_gth, bvec\_equ, bvec\_neq *}
 */
 bdd bvec_gte(bvec l, bvec r)
 {
-   BDD tmp = bdd_addref( bvec_lth(l,r) );
-   BDD p = bdd_not(tmp);
+   BDD tmp, p;
+
+      /* Checked here as well: the negation below would turn the bddfalse
+         that bvec_lth returns for the mismatch into bddtrue. */
+   if (l.bitnum != 0  &&  r.bitnum != 0  &&  l.bitnum != r.bitnum)
+   {
+      bdd_error(BVEC_SIZE);
+      return bddfalse;
+   }
+
+   tmp = bdd_addref( bvec_lth(l,r) );
+   p = bdd_not(tmp);
    bdd_delref(tmp);
    return p;
 }
@@ -1299,7 +1323,8 @@ SHORT   {* calculates the truth value of $x = y$ *}
 PROTO   {* bdd bvec_equ(bvec l, bvec r) *}
 DESCR   {* Returns the BDD representing {\tt l = r}
            ({\em not} reference counted). Both vectors must have the
-	   same number of bits. *}
+	   same number of bits; if two non-empty vectors do not,
+	   {\tt BVEC\_SIZE} is reported and the result is {\tt bddfalse}. *}
 ALSO    {* bvec\_lth, bvec\_lte, bvec\_gth, bvec\_gte, bvec\_neq *}
 */
 bdd bvec_equ(bvec l, bvec r)
@@ -1313,7 +1338,7 @@ bdd bvec_equ(bvec l, bvec r)
    if (l.bitnum != r.bitnum)
    {
       bdd_error(BVEC_SIZE);
-      return p;
+      return bddfalse;
    }
    
    for (n=0 ; n<l.bitnum ; n++)
@@ -1337,13 +1362,24 @@ SHORT   {* calculates the truth value of $x \neq y$ *}
 PROTO   {* bdd bvec_neq(bvec l, bvec r) *}
 DESCR   {* Returns the BDD representing {\tt l}$\neq${\tt r}
            ({\em not} reference counted). Both vectors must have the
-	   same number of bits. *}
+	   same number of bits; if two non-empty vectors do not,
+	   {\tt BVEC\_SIZE} is reported and the result is {\tt bddfalse}. *}
 ALSO    {* bvec\_lte, bvec\_lth, bvec\_gth, bvec\_gth, bvec\_equ *}
 */
 bdd bvec_neq(bvec l, bvec r)
 {
-   BDD tmp = bdd_addref( bvec_equ(l,r) );
-   BDD p = bdd_not(tmp);
+   BDD tmp, p;
+
+      /* Checked here as well: the negation below would turn the bddfalse
+         that bvec_equ returns for the mismatch into bddtrue. */
+   if (l.bitnum != 0  &&  r.bitnum != 0  &&  l.bitnum != r.bitnum)
+   {
+      bdd_error(BVEC_SIZE);
+      return bddfalse;
+   }
+
+   tmp = bdd_addref( bvec_equ(l,r) );
+   p = bdd_not(tmp);
    bdd_delref(tmp);
    return p;
 }
